@@ -10,7 +10,7 @@ import {
   walletSessionCookie,
   walletSessionFromRequest,
   verifySignInSignature,
-} from "./wallet-auth.js";
+} from "./_wallet-auth.js";
 
 const ADDRESS_PATTERN = /^0x[0-9a-f]{40}$/i;
 

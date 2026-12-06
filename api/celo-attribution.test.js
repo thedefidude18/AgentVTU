@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { getCeloAttributionSuffix } from "./celo-attribution.js";
+import { getCeloAttributionSuffix } from "./_celo-attribution.js";
 import { HttpError } from "./_shared.js";
 
 test("does not invent an attribution code when hackathon config is missing", () => {

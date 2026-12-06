@@ -6,7 +6,7 @@ import {
   CELO_ERC8004_IDENTITY_REGISTRY,
   encodeErc8004RegisterTransaction,
   getErc8004AgentId,
-} from "../api/erc8004.js";
+} from "../api/_erc8004.js";
 import { prepareCeloTransaction, waitForCeloTransactionReceipt } from "./celo-transaction.js";
 import AgentChat from "./AgentChat.jsx";
 import AgentVaultPanel from "./AgentVaultPanel.jsx";

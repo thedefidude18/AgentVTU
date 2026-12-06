@@ -5,7 +5,7 @@ import {
   hasWalletSessionCookie,
   requireSameOrigin,
   walletSessionFromRequest,
-} from "./wallet-auth.js";
+} from "./_wallet-auth.js";
 
 const { Pool } = pg;
 const MAX_BODY_BYTES = 32_000;

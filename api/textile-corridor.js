@@ -1,5 +1,5 @@
 import { fromDataSuffix } from "@celo/attribution-tags";
-import { getCeloAttributionSuffix } from "./celo-attribution.js";
+import { getCeloAttributionSuffix } from "./_celo-attribution.js";
 import { HttpError, json, readJson, requireWalletUser, sendHttpError } from "./_shared.js";
 
 const TEXTILE_API = "https://api.textilecredit.com/v2";

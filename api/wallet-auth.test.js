@@ -12,7 +12,7 @@ import {
   walletSessionCookie,
   walletSessionFromRequest,
   verifySignInSignature,
-} from "./wallet-auth.js";
+} from "./_wallet-auth.js";
 
 const secret = "local-test-wallet-session-secret-32-bytes";
 const account = privateKeyToAccount(`0x${"01".padStart(64, "0")}`);

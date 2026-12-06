@@ -7,7 +7,7 @@ import {
   CELO_ERC8004_IDENTITY_REGISTRY,
   encodeErc8004RegisterTransaction,
   getErc8004AgentId,
-} from "./erc8004.js";
+} from "./_erc8004.js";
 
 test("builds an ERC-8004 registration document with a public HTTPS service URL", () => {
   const uri = buildErc8004RegistrationUri("https://agentvtu.example/path");
