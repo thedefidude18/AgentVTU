@@ -32,7 +32,7 @@ export function WalletAuthProvider({ children }) {
         showQrModal: true,
         methods: ["eth_sendTransaction", "personal_sign", "eth_signTypedData_v4"],
         events: ["accountsChanged", "chainChanged", "disconnect"],
-        rpcMap: { [CELO_CHAIN_ID]: "https://forno.celo.org" },
+        rpcMap: { [CELO_CHAIN_ID]: "https://celo.drpc.org" },
         metadata: {
           name: "AgentVTU",
           description: "Wallet sign-in and payments for AgentVTU",
