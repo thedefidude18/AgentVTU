@@ -1,5 +1,5 @@
 import { decodePaymentSignatureHeader, encodePaymentRequiredHeader, encodePaymentResponseHeader } from "@x402/core/http";
-import { getAgentInfo } from "@selfxyz/agent-sdk";
+import { getAgentInfo } from "@selfxyz/agent-sdk/dist/registration-flow.js";
 import { publicKeyToAddress } from "viem/accounts";
 import {
   HttpError,

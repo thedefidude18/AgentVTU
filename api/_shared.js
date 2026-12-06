@@ -1,4 +1,4 @@
-import { getAgentInfo, getAgentsForHuman } from "@selfxyz/agent-sdk";
+import { getAgentInfo, getAgentsForHuman } from "@selfxyz/agent-sdk/dist/registration-flow.js";
 import pg from "pg";
 import {
   assertWalletAuthConfigured,

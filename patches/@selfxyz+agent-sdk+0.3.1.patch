@@ -1,0 +1,36 @@
+diff --git a/node_modules/@selfxyz/agent-sdk/dist/SelfAgentVerifier.js b/node_modules/@selfxyz/agent-sdk/dist/SelfAgentVerifier.js
+index 502522a..83ab302 100644
+--- a/node_modules/@selfxyz/agent-sdk/dist/SelfAgentVerifier.js
++++ b/node_modules/@selfxyz/agent-sdk/dist/SelfAgentVerifier.js
+@@ -45,12 +45,19 @@ exports.verifyAgent = verifyAgent;
+  *
+  * Caches (on-chain status, replay, rate limits) are in-memory and per process.
+  */
+-const ed = __importStar(require("@noble/ed25519"));
+ const node_crypto_1 = require("node:crypto");
+ const ethers_1 = require("ethers");
+-// @noble/ed25519 v3 requires a SHA-512 implementation for sync methods.
+-if (!ed.hashes.sha512) {
+-    ed.hashes.sha512 = (message) => new Uint8Array((0, node_crypto_1.createHash)("sha512").update(message).digest());
++let ed25519Promise;
++function getEd25519() {
++    if (!ed25519Promise) {
++        ed25519Promise = import("@noble/ed25519").then((ed) => {
++            if (!ed.hashes.sha512) {
++                ed.hashes.sha512 = (message) => new Uint8Array((0, node_crypto_1.createHash)("sha512").update(message).digest());
++            }
++            return ed;
++        });
++    }
++    return ed25519Promise;
+ }
+ const constants_1 = require("./constants");
+ const signing_1 = require("./signing");
+@@ -403,6 +410,7 @@ class SelfAgentVerifier {
+                 const msgBytes = ethers_1.ethers.getBytes(message); // 32-byte keccak256 hash
+                 const sigBytes = ethers_1.ethers.getBytes(signature); // 64-byte Ed25519 signature
+                 const pubkeyBytes = ethers_1.ethers.getBytes(params.agentKey); // 32-byte Ed25519 pubkey
++                const ed = await getEd25519();
+                 const valid = await ed.verifyAsync(sigBytes, msgBytes, pubkeyBytes);
+                 if (!valid) {
+                     return { ...empty, error: "Invalid Ed25519 signature" };

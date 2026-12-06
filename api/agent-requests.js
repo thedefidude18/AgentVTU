@@ -1,4 +1,5 @@
-import { getAgentInfo, SelfAgentVerifier } from "@selfxyz/agent-sdk";
+import { getAgentInfo } from "@selfxyz/agent-sdk/dist/registration-flow.js";
+import { SelfAgentVerifier } from "@selfxyz/agent-sdk/dist/SelfAgentVerifier.js";
 import {
   getPool,
   hasCurrentSelfHumanProof,

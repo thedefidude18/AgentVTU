@@ -1,5 +1,5 @@
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
-import { requestRegistration } from "@selfxyz/agent-sdk";
+import { requestRegistration } from "@selfxyz/agent-sdk/dist/registration-flow.js";
 import {
   getPool,
   HttpError,
