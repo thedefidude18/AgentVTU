@@ -50,6 +50,14 @@ function baseUrl() {
   return (process.env.SELF_AGENT_API_BASE || "https://agent-api.self.xyz").replace(/\/+$/, "");
 }
 
+export function parseRegistrationNetwork(value) {
+  const network = value === undefined ? "mainnet" : value;
+  if (network !== "mainnet" && network !== "testnet") {
+    throw new HttpError(400, "INVALID_REGISTRATION_NETWORK", "Registration network must be mainnet or testnet.");
+  }
+  return network;
+}
+
 async function pollStatus(session) {
   const response = await fetch(`${baseUrl()}/api/agent/register/status`, {
     headers: { Authorization: `Bearer ${decryptSessionToken(session.session_token_ciphertext)}` },
@@ -68,22 +76,23 @@ async function initRegistration(req, res, pool, providedBody) {
   const user = await requireWalletUser(req);
   const body = providedBody || await readJson(req);
   const walletAddress = requireLinkedWallet(user, body.walletAddress);
+  const network = parseRegistrationNetwork(body.network);
   sessionEncryptionKey();
   const session = await requestRegistration({
     mode: "linked",
-    network: "mainnet",
+    network,
     humanAddress: walletAddress,
     disclosures: { minimumAge: 18 },
   });
 
   const result = await pool.query(
     `INSERT INTO agent_registration_sessions
-     (user_id, wallet_address, session_token_ciphertext, agent_address, stage, deep_link, scan_url, expires_at)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+     (user_id, wallet_address, session_token_ciphertext, agent_address, stage, deep_link, scan_url, expires_at, network)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
      RETURNING *`,
     [user.userId, walletAddress, encryptSessionToken(session.sessionToken), session.agentAddress,
       session.stage, session.deepLink, session.scanUrl,
-      session.expiresAt ? new Date(session.expiresAt) : null],
+      session.expiresAt ? new Date(session.expiresAt) : null, network],
   );
   return json(res, 201, { registration: publicRegistration(result.rows[0]) });
 }
@@ -96,6 +105,7 @@ function publicRegistration(row) {
     stage: row.stage,
     deepLink: row.deep_link,
     scanUrl: row.scan_url,
+    network: row.network || "mainnet",
     expiresAt: row.expires_at,
   };
 }

@@ -81,6 +81,10 @@ const NAV = [
 ];
 const MOBILE_NAV_IDS = ["overview", "recharge", "exchange", "wallet", "profile"];
 const ACTIVE_SELF_REGISTRATION_STAGES = ["qr-ready", "pending", "waiting", "processing", "qr_scanned"];
+const SELF_REGISTRATION_NETWORK_LABELS = {
+  mainnet: "Celo Mainnet",
+  testnet: "Celo Sepolia test mode",
+};
 
 const ICONS = {
   grid: <><rect x="3" y="3" width="7" height="7" rx="2" /><rect x="14" y="3" width="7" height="7" rx="2" /><rect x="3" y="14" width="7" height="7" rx="2" /><rect x="14" y="14" width="7" height="7" rx="2" /></>,
@@ -627,7 +631,7 @@ function App() {
     return payload.registration;
   };
 
-  const startAgentRegistration = async () => {
+  const startAgentRegistration = async (network = "mainnet") => {
     if (!connectedWallet) {
       notify("Connect a linked wallet before registering an agent.", "warning");
       return;
@@ -638,7 +642,7 @@ function App() {
       const response = await fetch("/api/agent-registration", {
         method: "POST",
         headers,
-        body: JSON.stringify({ walletAddress: connectedWallet.address }),
+        body: JSON.stringify({ walletAddress: connectedWallet.address, network }),
       });
       const payload = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(payload.error || "Could not start agent registration.");
@@ -647,7 +651,7 @@ function App() {
         shownSelfRegistrationId.current = payload.registration.id;
         setSelfRegistrationModalId(payload.registration.id);
       }
-      notify("Self registration started. Scan the QR with the Self app.", "info");
+      notify(`Self registration started on ${SELF_REGISTRATION_NETWORK_LABELS[network]}. Scan the QR with the Self app.`, "info");
     } catch (error) {
       notify(error?.message || "Could not start agent registration.", "error");
     } finally {
@@ -1900,7 +1904,7 @@ function App() {
                 <div className="security-status"><SelfIdBadge verified={Boolean(payerAgent)} size="small" /> {accountLoading ? "Checking current Self proof" : payerAgent ? `Self Agent #${payerAgent.agentId} verified` : selfAvailable ? "Verified Self Agent ID required" : "Self Agent ID service unavailable"}</div>
                 {agentRegistrations[0] && (
                   <div className="agent-registration-status">
-                    <strong>Registration: {agentRegistrations[0].stage}</strong>
+                    <strong>{SELF_REGISTRATION_NETWORK_LABELS[agentRegistrations[0].network || "mainnet"]}: {agentRegistrations[0].stage}</strong>
                     {agentRegistrations[0].agentId && <small>Agent ID #{agentRegistrations[0].agentId}</small>}
                     {ACTIVE_SELF_REGISTRATION_STAGES.includes(agentRegistrations[0].stage) && (agentRegistrations[0].scanUrl || agentRegistrations[0].deepLink) && (
                       <button type="button" className="outline-button" onClick={() => setSelfRegistrationModalId(agentRegistrations[0].id)}>View verification QR</button>
@@ -1911,9 +1915,17 @@ function App() {
                   </div>
                 )}
                 {!payerAgent && connectedWallet && (
-                  <button type="button" className="lime-button" disabled={registrationBusy || accountLoading} onClick={startAgentRegistration}>
-                    {registrationBusy ? "Starting…" : accountLoading ? "Checking Self ID…" : "Register Self Agent"}
+                  <button type="button" className="lime-button" disabled={registrationBusy || accountLoading} onClick={() => startAgentRegistration("mainnet")}>
+                    {registrationBusy ? "Starting…" : accountLoading ? "Checking Self ID…" : "Register Self Agent (Mainnet)"}
                   </button>
+                )}
+                {connectedWallet && (
+                  <div className="self-testnet-registration">
+                    <button type="button" className="outline-button" disabled={registrationBusy || accountLoading} onClick={() => startAgentRegistration("testnet")}>
+                      {registrationBusy ? "Starting…" : "Try mock ID on Celo Sepolia"}
+                    </button>
+                    <small>Test mode only. Sepolia IDs do not verify on Mainnet or enable production payments.</small>
+                  </div>
                 )}
                 <div className="erc8004-registration">
                   <strong>ERC-8004 public identity</strong>
@@ -2030,14 +2042,18 @@ function App() {
             <h2 id="self-registration-title">Verify with Self</h2>
             <p>
               {selfRegistrationModal.stage === "completed"
-                ? "Self verification is complete. Your Agent ID is ready."
+                ? selfRegistrationModal.network === "testnet"
+                  ? "Testnet verification is complete. This Agent ID is for Celo Sepolia only."
+                  : "Self verification is complete. Your Agent ID is ready."
                 : selfRegistrationModal.stage === "failed"
                   ? "Self verification failed. Close this dialog and start a new registration."
                   : selfRegistrationModal.stage === "expired"
                     ? "This Self registration has expired. Close this dialog and start a new registration."
                     : selfRegistrationModal.stage === "qr_scanned"
                       ? "QR scanned. Complete the verification in the Self app, then check the status here."
-                      : "Scan this QR code with the Self app to complete your AgentVTU identity verification."}
+                      : selfRegistrationModal.network === "testnet"
+                        ? "Scan with the Self app using a mock passport or test credential. This registration will exist only on Celo Sepolia."
+                        : "Scan this QR code with the Self app to complete your AgentVTU identity verification."}
             </p>
             {selfRegistrationModal.stage === "completed" ? (
               <div className="self-registration-result">Verified</div>
@@ -2048,7 +2064,7 @@ function App() {
             ) : (
               <div className="self-registration-qr-placeholder">Open the Self app to continue verification.</div>
             )}
-            <div className="self-registration-stage">Registration: {selfRegistrationModal.stage}</div>
+            <div className="self-registration-stage">{SELF_REGISTRATION_NETWORK_LABELS[selfRegistrationModal.network || "mainnet"]} · Registration: {selfRegistrationModal.stage}</div>
             {!["completed", "failed", "expired"].includes(selfRegistrationModal.stage) && selfRegistrationModal.deepLink && (
               <a className="lime-button self-registration-open-app" href={selfRegistrationModal.deepLink} target="_blank" rel="noreferrer">
                 Open in Self app

@@ -30,7 +30,7 @@ export default async function handler(req, res) {
         [user.userId],
       ),
       pool.query(
-        `SELECT id, agent_address, agent_id, stage, deep_link, scan_url, expires_at, created_at
+        `SELECT id, agent_address, agent_id, stage, deep_link, scan_url, expires_at, created_at, network
          FROM agent_registration_sessions WHERE user_id = $1
          ORDER BY created_at DESC LIMIT 5`,
         [user.userId],
@@ -58,6 +58,7 @@ export default async function handler(req, res) {
       stage: row.stage,
       deepLink: row.deep_link,
       scanUrl: row.scan_url,
+      network: row.network || "mainnet",
       expiresAt: row.expires_at,
       createdAt: row.created_at,
     }));

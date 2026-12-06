@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import handler, { decryptSessionToken, encryptSessionToken } from "./agent-registration.js";
+import handler, { decryptSessionToken, encryptSessionToken, parseRegistrationNetwork } from "./agent-registration.js";
 
 test("encrypts Self bearer tokens at rest and decrypts them for status polling", () => {
   const previousKey = process.env.SELF_REGISTRATION_ENCRYPTION_KEY;
@@ -33,4 +33,10 @@ test("returns a JSON 401 when registration status is requested without a wallet 
     if (previousDatabaseUrl == null) delete process.env.DATABASE_URL;
     else process.env.DATABASE_URL = previousDatabaseUrl;
   }
+});
+
+test("supports a separate testnet registration without changing the mainnet default", () => {
+  assert.equal(parseRegistrationNetwork(undefined), "mainnet");
+  assert.equal(parseRegistrationNetwork("testnet"), "testnet");
+  assert.throws(() => parseRegistrationNetwork("sepolia"), /mainnet or testnet/);
 });

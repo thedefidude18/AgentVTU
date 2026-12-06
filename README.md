@@ -68,6 +68,8 @@ Every purchase entry point (manual checkout, chat confirmation, and an accepted 
 
 The supplied Self badge is shown on the profile and account avatars, in chat, and in purchase review surfaces. Users without a current proof are routed to Profile to connect a wallet or start Self registration; no payment is attempted until the server confirms the proof.
 
+Profile keeps linked Self registration on Celo Mainnet by default and offers a separate Celo Sepolia test mode for mock passports. Registration sessions record their network. Sepolia agents are shown as test-only and are not included in the Mainnet proof lookup, purchase eligibility, or production payment flow.
+
 ## ERC-8004 identity registration
 
 The Profile page has a separate ERC-8004 registration action; it is not the Self Agent ID proof flow. It calls the official Celo Identity Registry at `0x8004A169FB4a3325136EB29fA0ceB6D2e539a432` from the connected wallet, uses an on-chain data-URI registration document, and appends the configured attribution suffix. The user must enter the public HTTPS AgentVTU URL and explicitly approve the Celo mainnet transaction in their wallet. WalletConnect asks the wallet to sign and broadcast the transaction. The connected wallet becomes the public ERC-721 owner and initial `agentWallet`; registration costs Celo gas.
