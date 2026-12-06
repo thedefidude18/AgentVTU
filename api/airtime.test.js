@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { ACTIVE_CAP_STATES, matchesSelfAgentPublicKey, validatePaymentPayload } from "./airtime.js";
-import { paymentRequired } from "./_shared.js";
+import {
+  matchesTestnetAirtimeRegistration,
+  parseAirtimeAgentNetwork,
+  paymentRequired,
+} from "./_shared.js";
 import { privateKeyToAccount } from "viem/accounts";
 
 test("provider-failed orders still consume the daily spend cap after settlement", () => {
@@ -72,4 +76,37 @@ test("Altana session public key must match the verified Self agent address", () 
   assert.equal(matchesSelfAgentPublicKey(account.publicKey, account.address), true);
   assert.equal(matchesSelfAgentPublicKey(account.publicKey, "0x" + "22".repeat(20)), false);
   assert.equal(matchesSelfAgentPublicKey("not-a-public-key", account.address), false);
+});
+
+test("airtime accepts only a current testnet proof linked to a completed registration for the same wallet", () => {
+  const wallet = "0x2222222222222222222222222222222222222222";
+  const address = "0x3333333333333333333333333333333333333333";
+  const registration = {
+    wallet_address: wallet,
+    agent_address: address,
+    agent_id: "10306",
+    stage: "completed",
+    network: "testnet",
+  };
+  const agent = {
+    walletAddress: wallet,
+    agentAddress: address,
+    agentId: "10306",
+    network: "testnet",
+    isVerified: true,
+    isProofFresh: true,
+    hasHumanProof: true,
+  };
+
+  assert.equal(matchesTestnetAirtimeRegistration(registration, agent, wallet), true);
+  assert.equal(matchesTestnetAirtimeRegistration({ ...registration, stage: "qr-ready" }, agent, wallet), false);
+  assert.equal(matchesTestnetAirtimeRegistration({ ...registration, network: "mainnet" }, agent, wallet), false);
+  assert.equal(matchesTestnetAirtimeRegistration(registration, { ...agent, hasHumanProof: false }, wallet), false);
+  assert.equal(matchesTestnetAirtimeRegistration(registration, agent, "0x4444444444444444444444444444444444444444"), false);
+});
+
+test("airtime Self verification defaults to Mainnet and rejects unknown networks", () => {
+  assert.equal(parseAirtimeAgentNetwork(undefined), "mainnet");
+  assert.equal(parseAirtimeAgentNetwork("testnet"), "testnet");
+  assert.throws(() => parseAirtimeAgentNetwork("sepolia"), /must be mainnet or testnet/);
 });

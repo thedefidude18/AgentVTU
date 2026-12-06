@@ -233,7 +233,9 @@ function App() {
   const [agentRequestsError, setAgentRequestsError] = useState("");
   const [agentRequestBusy, setAgentRequestBusy] = useState("");
   const [verifiedAgents, setVerifiedAgents] = useState([]);
+  const [airtimeVerifiedAgents, setAirtimeVerifiedAgents] = useState([]);
   const [selfAvailable, setSelfAvailable] = useState(true);
+  const [testnetSelfAvailable, setTestnetSelfAvailable] = useState(true);
   const [accountIssue, setAccountIssue] = useState("");
   const [toasts, setToasts] = useState([]);
   const [notificationFeed, setNotificationFeed] = useState([]);
@@ -278,6 +280,13 @@ function App() {
       && item.isProofFresh === true
       && item.hasHumanProof === true,
   ) || null;
+  const airtimePayerAgent = payerAgent || airtimeVerifiedAgents.find((item) =>
+    item.walletAddress?.toLowerCase() === connectedWallet?.address?.toLowerCase()
+      && item.network === "testnet"
+      && item.isVerified === true
+      && item.isProofFresh === true
+      && item.hasHumanProof === true,
+  ) || null;
   const activeNetwork = NETWORKS.find((item) => item.name === network) || NETWORKS[0];
   const mobileService = MOBILE_SERVICE_CONFIG[mobileServiceType] || MOBILE_SERVICE_CONFIG.airtime;
   const mobileProviderOptions = mobileServiceType === "airtime" || mobileServiceType === "data"
@@ -306,7 +315,7 @@ function App() {
           .map(([symbol, balance]) => [symbol, balance.amount]))
         : {},
     },
-    self: { currentHumanProof: Boolean(payerAgent) },
+    self: { currentHumanProof: Boolean(airtimePayerAgent), verificationNetwork: airtimePayerAgent?.network || null },
     spending: { todayNgn: accountLoading || accountIssue ? null : spent },
     recentOrders: transactions.slice(0, 5).map((transaction) => ({
       amountNgn: Number(transaction.amount),
@@ -393,11 +402,13 @@ function App() {
   useEffect(() => {
     if (!authReady || !authenticated || !walletsReady) {
       setVerifiedAgents([]);
+      setAirtimeVerifiedAgents([]);
       setAgentRegistrations([]);
       setSpent(0);
       setTransactions([]);
       setAccountIssue("");
       setSelfAvailable(true);
+      setTestnetSelfAvailable(true);
       setAgentRequests([]);
       setAccountLoading(false);
       return;
@@ -413,8 +424,10 @@ function App() {
         if (!response.ok) throw new Error(payload.error || "Could not load linked account details.");
         if (!cancelled) {
           setVerifiedAgents(payload.agents || []);
+          setAirtimeVerifiedAgents(payload.airtimeAgents || payload.agents || []);
           setAgentRegistrations(payload.registrations || []);
           setSelfAvailable(payload.selfAvailable !== false);
+          setTestnetSelfAvailable(payload.testnetSelfAvailable !== false);
           setAccountIssue("");
           setSpent(Number(payload.spentTodayNgn || 0));
           setTransactions((payload.recentOrders || []).map((item) => ({
@@ -433,7 +446,9 @@ function App() {
       } catch (error) {
         if (!cancelled) {
           setVerifiedAgents([]);
+          setAirtimeVerifiedAgents([]);
           setSelfAvailable(false);
+          setTestnetSelfAvailable(false);
           setAccountIssue(error?.message || "Could not load account data.");
         }
       } finally {
@@ -752,6 +767,18 @@ function App() {
         : selfAvailable
           ? "A current Self Agent ID with a fresh human proof is required before purchase."
           : "Self Agent ID verification is temporarily unavailable. No purchase can be submitted.";
+  const airtimeVerificationMessage = !authenticated
+    ? "Sign in and connect a wallet to verify a Self Agent ID."
+    : !connectedWallet
+      ? "Connect a wallet linked to your account to verify a Self Agent ID."
+      : accountLoading
+        ? "Checking your current Self human proof…"
+        : testnetSelfAvailable
+          ? "Complete a Self registration with a current human proof on Celo Sepolia, or use a current Mainnet proof."
+          : "Self verification is temporarily unavailable. Try again before submitting a purchase.";
+  const airtimeProofNotice = airtimePayerAgent?.network === "testnet"
+    ? "Sepolia mock Self ID accepted for this test. Checkout still charges cNGN on Celo Mainnet and may deliver real airtime."
+    : "Your Self human proof is checked again before payment.";
   const openSelfVerification = () => {
     setAirtimeConfirmOpen(false);
     if (!authenticated) {
@@ -892,9 +919,9 @@ function App() {
 
   const startPurchase = async (order) => {
     if (busyRef.current) return;
-    if (!payerAgent) {
-      setFormError(selfVerificationMessage);
-      notify(selfVerificationMessage, "warning");
+    if (!airtimePayerAgent) {
+      setFormError(airtimeVerificationMessage);
+      notify(airtimeVerificationMessage, "warning");
       openSelfVerification();
       return;
     }
@@ -948,7 +975,7 @@ function App() {
       source: order.source,
       agentRequestId: order.agentRequestId || null,
       requestingAgentId: order.requestingAgentId || null,
-      payerAgentId: order.payerAgentId || null,
+      payerAgentId: order.payerAgentId || airtimePayerAgent.agentId,
       beneficiaryAgentId: order.beneficiaryAgentId || null,
       time: new Date(),
       hash: "",
@@ -965,8 +992,9 @@ function App() {
         asset: "cNGN",
         walletAddress,
         idempotencyKey,
+        payerAgentId: order.payerAgentId || airtimePayerAgent.agentId,
+        payerAgentNetwork: order.payerAgentNetwork || airtimePayerAgent.network || "mainnet",
         ...(order.agentRequestId ? { agentRequestId: order.agentRequestId } : {}),
-        ...(order.payerAgentId ? { payerAgentId: order.payerAgentId } : {}),
       };
       const initial = await fetch("/api/airtime", {
         method: "POST",
@@ -994,7 +1022,7 @@ function App() {
       }
       if (initial.status === 402) {
         const logs = [
-          { title: "Self Agent ID verification", detail: `Verified Self Agent #${result.accepts?.[0]?.extra?.agentId || "linked"} for the connected wallet.`, status: "VERIFIED", tone: "success" },
+          { title: "Self Agent ID verification", detail: `Verified ${airtimePayerAgent.network === "testnet" ? "Celo Sepolia testnet" : "Celo Mainnet"} Self Agent #${result.accepts?.[0]?.extra?.agentId || airtimePayerAgent.agentId} for the connected wallet.`, status: "VERIFIED", tone: "success" },
           { title: "Daily spend-cap check", detail: "Order reserved within the server-enforced ₦5,000 daily limit.", status: "CLEAR", tone: "success" },
           { title: "HTTP 402 payment required", detail: `${result.accepts?.[0]?.amount || parsedAmount} atomic cNGN on Celo. The server issued this quote.`, status: "402", tone: "warning" },
         ];
@@ -1161,6 +1189,7 @@ function App() {
       source: "AGENT REQUEST",
       agentRequestId: request.id,
       payerAgentId: payerAgent.agentId,
+      payerAgentNetwork: "mainnet",
       requestingAgentId: request.requestingAgentId,
       beneficiaryAgentId: request.beneficiaryAgentId,
     });
@@ -1306,10 +1335,10 @@ function App() {
             </article>
 
             <section className="mobile-home-shortcuts" aria-label="Quick actions">
-              <button aria-label={payerAgent ? "Buy airtime · Self ID verified" : "Buy airtime · Self ID required"} onClick={() => openMobileService("airtime")}>
+              <button aria-label={airtimePayerAgent ? "Buy airtime · Self ID verified" : "Buy airtime · Self ID required"} onClick={() => openMobileService("airtime")}>
                 <span className="mobile-shortcut-icon airtime-shortcut"><Icon name="phone" size={20} /></span>
                 <strong>Buy airtime</strong>
-                <SelfIdBadge verified={Boolean(payerAgent)} size="tiny" className="self-id-shortcut-badge" />
+                <SelfIdBadge verified={Boolean(airtimePayerAgent)} size="tiny" className="self-id-shortcut-badge" />
               </button>
               <button aria-label={payerAgent ? "Data · Self ID verified" : "Data · Self ID required"} onClick={() => openMobileService("data")}>
                 <span className="mobile-shortcut-icon agent-shortcut"><Icon name="activity" size={20} /></span>
@@ -1505,24 +1534,24 @@ function App() {
                   />
                 </div>
 
-                {!payerAgent && (
+                {!airtimePayerAgent && (
                   <div className="self-verification-notice" role="status">
                     <SelfIdBadge verified={false} size="small" />
-                    <span><strong>Self Agent ID required</strong><small>{selfVerificationMessage}</small></span>
+                    <span><strong>Self Agent ID required</strong><small>{airtimeVerificationMessage}</small></span>
                     <button type="button" onClick={openSelfVerification}>Verify</button>
                   </div>
                 )}
                 {formError && <div className="form-error"><Icon name="shield" size={15} /> {formError}</div>}
                 <button className="mobile-airtime-pay" onClick={() => {
                   if (mobileServiceType !== "airtime") return;
-                  if (!payerAgent) { openSelfVerification(); return; }
+                  if (!airtimePayerAgent) { openSelfVerification(); return; }
                   setService("airtime");
                   setFormError("");
                   setAirtimeConfirmOpen(true);
                 }} disabled={busy || mobileServiceType !== "airtime"}>
-                  {mobileServiceType !== "airtime" ? "Coming soon" : busy ? "Processing…" : payerAgent ? `Pay ₦${money(mobileAirtimeAmount)}` : "Verify Self ID to continue"} {mobileServiceType === "airtime" && <Icon name="arrow" size={17} />}
+                  {mobileServiceType !== "airtime" ? "Coming soon" : busy ? "Processing…" : airtimePayerAgent ? `Pay ₦${money(mobileAirtimeAmount)}` : "Verify Self ID to continue"} {mobileServiceType === "airtime" && <Icon name="arrow" size={17} />}
                 </button>
-                <p className="mobile-airtime-note"><Icon name="shield" size={14} /> {mobileServiceType !== "airtime" ? "This service is a layout preview. Payments are not available yet." : payerAgent ? "Your Self human proof is checked again before payment." : "A current Self human proof is required before any payment."}</p>
+                <p className="mobile-airtime-note"><Icon name="shield" size={14} /> {mobileServiceType !== "airtime" ? "This service is a layout preview. Payments are not available yet." : airtimePayerAgent ? airtimeProofNotice : airtimeVerificationMessage}</p>
               </article>
             </section>
 
@@ -1609,17 +1638,17 @@ function App() {
               </div>
 
               {formError && <div className="form-error"><Icon name="shield" size={15} /> {formError}</div>}
-              {!payerAgent && (
+              {!airtimePayerAgent && (
                 <div className="self-verification-notice" role="status">
                   <SelfIdBadge verified={false} size="small" />
-                  <span><strong>Self Agent ID required</strong><small>{selfVerificationMessage}</small></span>
+                  <span><strong>Self Agent ID required</strong><small>{airtimeVerificationMessage}</small></span>
                   <button type="button" onClick={openSelfVerification}>Verify</button>
                 </div>
               )}
               <button className="primary-button purchase-button" onClick={buyCurrentOrder} disabled={busy}>
-                {busy ? <><span className="button-spinner" /> Agent processing order</> : payerAgent ? <>Review &amp; run purchase <Icon name="arrow" size={17} /></> : <>Verify Self ID to buy <Icon name="arrow" size={17} /></>}
+                {busy ? <><span className="button-spinner" /> Agent processing order</> : airtimePayerAgent ? <>Review &amp; run purchase <Icon name="arrow" size={17} /></> : <>Verify Self ID to buy <Icon name="arrow" size={17} /></>}
               </button>
-              <div className="demo-note"><Icon name="shield" size={14} /><span>Every order requires your wallet signature. Airtime success appears only after VTpass confirms delivery.</span></div>
+              <div className="demo-note"><Icon name="shield" size={14} /><span>{airtimePayerAgent?.network === "testnet" ? airtimeProofNotice : "Every order requires your wallet signature. Airtime success appears only after VTpass confirms delivery."}</span></div>
             </article>
 
             <div className="right-stack">
@@ -1643,9 +1672,9 @@ function App() {
             context={chatContext}
             onPurchase={purchaseFromChat}
             busy={busy}
-            selfVerified={Boolean(payerAgent)}
-            selfAgentId={payerAgent?.agentId}
-            selfVerificationMessage={selfVerificationMessage}
+            selfVerified={Boolean(airtimePayerAgent)}
+            selfAgentId={airtimePayerAgent?.agentId}
+            selfVerificationMessage={airtimeVerificationMessage}
             onVerifySelf={openSelfVerification}
           />
 
@@ -2107,19 +2136,19 @@ function App() {
               <span><strong>Connected wallet</strong><small>{connectedWallet ? connectedWallet.address.slice(0, 7) + "…" + connectedWallet.address.slice(-5) : "Connect a wallet to continue"}</small></span>
               <span className={connectedWallet ? "mobile-airtime-connected" : "mobile-airtime-disconnected"}>{connectedWallet ? "Connected" : "Required"}</span>
             </div>
-            <div className={"mobile-airtime-self-status" + (payerAgent ? " verified" : " required")}>
-              <SelfIdBadge verified={Boolean(payerAgent)} size="small" />
-              <span><strong>{payerAgent ? `Self Agent #${payerAgent.agentId} verified` : "Current Self proof required"}</strong><small>{payerAgent ? "The server rechecks proof freshness before checkout." : selfVerificationMessage}</small></span>
-              {!payerAgent && <button type="button" onClick={openSelfVerification}>Verify</button>}
+            <div className={"mobile-airtime-self-status" + (airtimePayerAgent ? " verified" : " required")}>
+              <SelfIdBadge verified={Boolean(airtimePayerAgent)} size="small" />
+              <span><strong>{airtimePayerAgent ? `Self Agent #${airtimePayerAgent.agentId} verified` : "Current Self proof required"}</strong><small>{airtimePayerAgent ? airtimeProofNotice : airtimeVerificationMessage}</small></span>
+              {!airtimePayerAgent && <button type="button" onClick={openSelfVerification}>Verify</button>}
             </div>
             {formError && <div className="form-error"><Icon name="shield" size={15} /> {formError}</div>}
             <p className="mobile-airtime-review-note">Your wallet will ask you to approve the payment. Airtime is marked complete only after delivery is confirmed.</p>
-            <button className="mobile-airtime-pay mobile-airtime-confirm-pay" disabled={busy || !payerAgent} onClick={() => {
-              if (!payerAgent) { openSelfVerification(); return; }
+            <button className="mobile-airtime-pay mobile-airtime-confirm-pay" disabled={busy || !airtimePayerAgent} onClick={() => {
+              if (!airtimePayerAgent) { openSelfVerification(); return; }
               if (connectedWallet) setAirtimeConfirmOpen(false);
               buyMobileAirtime();
             }}>
-              {busy ? "Processing…" : !payerAgent ? "Verify Self ID to pay" : connectedWallet ? `Pay ₦${money(mobileAirtimeAmount)}` : "Connect wallet"} <Icon name="arrow" size={17} />
+              {busy ? "Processing…" : !airtimePayerAgent ? "Verify Self ID to pay" : connectedWallet ? `Pay ₦${money(mobileAirtimeAmount)}` : "Connect wallet"} <Icon name="arrow" size={17} />
             </button>
           </section>
         </div>

@@ -92,31 +92,35 @@ export function hasCurrentSelfHumanProof(agent) {
   return agent?.isVerified === true && agent?.isProofFresh === true && agent?.hasHumanProof === true;
 }
 
-export async function getCurrentVerifiedAgents(walletAddress) {
+export async function getCurrentVerifiedAgents(walletAddress, network = "mainnet") {
   const wallet = String(walletAddress || "").toLowerCase();
   if (!/^0x[0-9a-f]{40}$/.test(wallet)) {
     throw new HttpError(400, "WALLET_REQUIRED", "Connect a valid EVM wallet.");
   }
+  if (network !== "mainnet" && network !== "testnet") {
+    throw new HttpError(400, "INVALID_SELF_NETWORK", "Self verification network must be mainnet or testnet.");
+  }
   let agentList;
   try {
-    agentList = await getAgentsForHuman(wallet, { network: "mainnet" });
+    agentList = await getAgentsForHuman(wallet, { network });
   } catch {
-    throw new HttpError(503, "SELF_UNAVAILABLE", "Self Agent ID verification is temporarily unavailable. No order was submitted.");
+    throw new HttpError(503, "SELF_UNAVAILABLE", "Self Agent ID verification is temporarily unavailable.");
   }
   if (!agentList.complete) {
-    throw new HttpError(503, "SELF_INCOMPLETE", "Self could not return the complete agent list for this wallet. No order was submitted.");
+    throw new HttpError(503, "SELF_INCOMPLETE", "Self could not return the complete agent list for this wallet.");
   }
   const candidates = agentList.agents.filter((agent) => agent.isOwner && agent.isVerified);
   const verifiedAgents = [];
   let lookupFailed = false;
   for (const agent of candidates) {
     try {
-      const current = await getAgentInfo(agent.agentId, { network: "mainnet" });
+      const current = await getAgentInfo(agent.agentId, { network });
       if (String(current.agentId) === String(agent.agentId) && hasCurrentSelfHumanProof(current)) {
         verifiedAgents.push({
           agentId: String(current.agentId),
           agentAddress: String(current.agentAddress).toLowerCase(),
           walletAddress: wallet,
+          network,
           isVerified: true,
           isProofFresh: true,
           hasHumanProof: true,
@@ -127,9 +131,64 @@ export async function getCurrentVerifiedAgents(walletAddress) {
     }
   }
   if (!verifiedAgents.length && lookupFailed) {
-    throw new HttpError(503, "SELF_UNAVAILABLE", "Self could not confirm a current human proof. No order was submitted.");
+    throw new HttpError(503, "SELF_UNAVAILABLE", "Self could not confirm a current human proof.");
   }
   return verifiedAgents;
+}
+
+export function matchesTestnetAirtimeRegistration(registration, agent, walletAddress) {
+  const wallet = String(walletAddress || "").toLowerCase();
+  return Boolean(
+    registration?.network === "testnet"
+    && registration?.stage === "completed"
+    && String(registration?.wallet_address || "").toLowerCase() === wallet
+    && String(registration?.agent_id || "") === String(agent?.agentId || "")
+    && String(registration?.agent_address || "").toLowerCase() === String(agent?.agentAddress || "").toLowerCase()
+    && agent?.network === "testnet"
+    && agent?.isVerified === true
+    && agent?.isProofFresh === true
+    && agent?.hasHumanProof === true,
+  );
+}
+
+export async function getCurrentTestnetAirtimeAgents(pool, userId, walletAddress) {
+  const wallet = String(walletAddress || "").toLowerCase();
+  const registrations = await pool.query(
+    `SELECT wallet_address, agent_address, agent_id, stage, network
+     FROM agent_registration_sessions
+     WHERE user_id = $1 AND lower(wallet_address) = $2
+       AND network = 'testnet' AND stage = 'completed'
+       AND agent_id IS NOT NULL AND agent_address IS NOT NULL`,
+    [userId, wallet],
+  );
+  if (!registrations.rowCount) return [];
+  const verifiedAgents = await getCurrentVerifiedAgents(wallet, "testnet");
+  return verifiedAgents
+    .filter((agent) => registrations.rows.some((registration) =>
+      matchesTestnetAirtimeRegistration(registration, agent, wallet),
+    ));
+}
+
+export function parseAirtimeAgentNetwork(value) {
+  const network = value === undefined ? "mainnet" : value;
+  if (network !== "mainnet" && network !== "testnet") {
+    throw new HttpError(400, "INVALID_SELF_NETWORK", "Airtime Self verification network must be mainnet or testnet.");
+  }
+  return network;
+}
+
+export async function requireVerifiedAirtimeAgent(pool, userId, walletAddress, expectedAgentId, network = "mainnet") {
+  if (network === "testnet") {
+    const agents = await getCurrentTestnetAirtimeAgents(pool, userId, walletAddress);
+    const verified = agents.find((agent) => !expectedAgentId || agent.agentId === String(expectedAgentId));
+    if (verified) return { agentId: verified.agentId, walletAddress: verified.walletAddress, network: "testnet" };
+    throw new HttpError(403, "SELF_AGENT_REQUIRED", "Link a completed Celo Sepolia Self registration with a current human proof before airtime testing.");
+  }
+  if (network !== "mainnet") {
+    throw new HttpError(400, "INVALID_SELF_NETWORK", "Airtime Self verification network must be mainnet or testnet.");
+  }
+  const verified = await requireVerifiedAgent(userId, walletAddress, expectedAgentId);
+  return { ...verified, network: "mainnet" };
 }
 
 export async function requireVerifiedAgent(userId, walletAddress, expectedAgentId) {

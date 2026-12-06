@@ -12,7 +12,8 @@ import {
   readJson,
   requireLinkedWallet,
   requireWalletUser,
-  requireVerifiedAgent,
+  requireVerifiedAirtimeAgent,
+  parseAirtimeAgentNetwork,
   sendHttpError,
   tryWriteNotification,
   writeNotification,
@@ -602,7 +603,17 @@ export default async function handler(req, res) {
       body = await readJson(req);
       userId = user.userId;
       walletAddress = requireLinkedWallet(user, body.walletAddress);
-      agent = await requireVerifiedAgent(user.userId, walletAddress, body.payerAgentId);
+      const payerAgentNetwork = parseAirtimeAgentNetwork(body.payerAgentNetwork);
+      if (body.agentRequestId && payerAgentNetwork !== "mainnet") {
+        throw new HttpError(403, "MAINNET_SELF_REQUIRED", "Paying an agent-to-agent request requires a current Mainnet Self human proof.");
+      }
+      agent = await requireVerifiedAirtimeAgent(
+        pool,
+        user.userId,
+        walletAddress,
+        body.payerAgentId,
+        payerAgentNetwork,
+      );
     }
 
     const order = await createOrLoadOrder(pool, userId, body, walletAddress, agent);

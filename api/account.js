@@ -1,4 +1,12 @@
-import { getCurrentVerifiedAgents, getPool, HttpError, json, requireWalletUser, sendHttpError } from "./_shared.js";
+import {
+  getCurrentTestnetAirtimeAgents,
+  getCurrentVerifiedAgents,
+  getPool,
+  HttpError,
+  json,
+  requireWalletUser,
+  sendHttpError,
+} from "./_shared.js";
 
 function lagosDay() {
   const values = Object.fromEntries(new Intl.DateTimeFormat("en-CA", {
@@ -62,17 +70,46 @@ export default async function handler(req, res) {
       expiresAt: row.expires_at,
       createdAt: row.created_at,
     }));
-    if (!user.walletAddresses.length) return json(res, 200, { wallets: [], agents: [], registrations, selfAvailable: true, spentTodayNgn: Number(spendResult.rows[0].total), recentOrders });
+    if (!user.walletAddresses.length) {
+      return json(res, 200, {
+        wallets: [],
+        agents: [],
+        airtimeAgents: [],
+        registrations,
+        selfAvailable: true,
+        testnetSelfAvailable: true,
+        spentTodayNgn: Number(spendResult.rows[0].total),
+        recentOrders,
+      });
+    }
     const agents = [];
+    const airtimeAgents = [];
     let selfAvailable = true;
+    let testnetSelfAvailable = true;
     for (const walletAddress of user.walletAddresses) {
       try {
-        agents.push(...await getCurrentVerifiedAgents(walletAddress));
+        const walletAgents = await getCurrentVerifiedAgents(walletAddress);
+        agents.push(...walletAgents);
+        airtimeAgents.push(...walletAgents);
       } catch {
         selfAvailable = false;
       }
+      try {
+        airtimeAgents.push(...await getCurrentTestnetAirtimeAgents(pool, user.userId, walletAddress));
+      } catch {
+        testnetSelfAvailable = false;
+      }
     }
-    return json(res, 200, { wallets: user.walletAddresses, agents, registrations, selfAvailable, spentTodayNgn: Number(spendResult.rows[0].total), recentOrders });
+    return json(res, 200, {
+      wallets: user.walletAddresses,
+      agents,
+      airtimeAgents,
+      registrations,
+      selfAvailable,
+      testnetSelfAvailable,
+      spentTodayNgn: Number(spendResult.rows[0].total),
+      recentOrders,
+    });
   } catch (error) {
     return sendHttpError(res, error);
   }

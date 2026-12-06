@@ -23,6 +23,10 @@ The requesting agent signs requests with `@selfxyz/agent-sdk`; the API verifies 
 
 Agent signing keys belong to the external agent runtime, not AgentVTU. The runtime can use `scripts/agent-request-client.js` with a `SelfAgent` instance created from a key held by its own secret manager. The helper checks the agent's current Self human proof before sending a signed request. Never put this private key in browser code, chat, source control, or AgentVTU's `.env.local`.
 
+## Airtime testnet proof
+
+For wallet-authenticated airtime checkout only, a current Self human proof on Celo Sepolia can be used when its Agent ID belongs to a completed testnet registration linked to the same AgentVTU user and wallet. The server rechecks the proof and registration before preparing the order. This test path does not change the payment rail: checkout still requests cNGN settlement on Celo Mainnet, counts against the ₦5,000 daily cap, and can deliver real airtime depending on the configured VTpass environment. Sepolia proofs do not satisfy Profile/Mainnet verification, Altana checkout, or agent-to-agent requests.
+
 ```js
 import { SelfAgent } from "@selfxyz/agent-sdk";
 import { submitAgentAirtimeRequest } from "./scripts/agent-request-client.js";
