@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { getIdentityToken, useIdentityToken, usePrivy, useWallets } from "@privy-io/react-auth";
+import { getIdentityToken, useIdentityToken, usePrivy, useSignTransaction, useWallets } from "@privy-io/react-auth";
 import { x402Client } from "@x402/core/client";
 import { x402HTTPClient } from "@x402/core/http";
 import { ExactEvmScheme } from "@x402/evm/exact/client";
@@ -8,7 +8,7 @@ import {
   encodeErc8004RegisterTransaction,
   getErc8004AgentId,
 } from "../api/erc8004.js";
-import { prepareCeloTransaction, waitForCeloTransactionReceipt } from "./celo-transaction.js";
+import { broadcastSignedCeloTransaction, prepareCeloTransaction, waitForCeloTransactionReceipt } from "./celo-transaction.js";
 import AgentChat from "./AgentChat.jsx";
 import AgentVaultPanel from "./AgentVaultPanel.jsx";
 import AltanaWalletPanel from "./AltanaWalletPanel.jsx";
@@ -206,6 +206,7 @@ function App() {
   const { ready: privyReady, authenticated, login, logout, linkWallet, getAccessToken, user } = usePrivy();
   const { identityToken } = useIdentityToken();
   const { wallets, ready: walletsReady } = useWallets();
+  const { signTransaction } = useSignTransaction();
   const [activeNav, setActiveNav] = useState("overview");
   const [service, setService] = useState("airtime");
   const [mobileServiceType, setMobileServiceType] = useState("airtime");
@@ -217,7 +218,6 @@ function App() {
   const [plan, setPlan] = useState(1);
   const [asset, setAsset] = useState("cNGN");
   const [spent, setSpent] = useState(0);
-  const [autoTopUp, setAutoTopUp] = useState(false);
   const [hideBalance, setHideBalance] = useState(false);
   const [walletBalanceState, setWalletBalanceState] = useState({ status: "idle", balances: {}, error: "" });
   const [walletBalanceRefresh, setWalletBalanceRefresh] = useState(0);
@@ -284,6 +284,25 @@ function App() {
   const orderAmount = service === "data" ? PLANS[plan].amount : Number(amount) || 0;
   const mobileAirtimeAmount = Number(amount) || 0;
   const progress = Math.min(100, (spent / CAP) * 100);
+  const chatContext = {
+    displayName: profileName === "Agent owner" ? "" : profileName,
+    wallet: {
+      connected: Boolean(connectedWallet),
+      balanceStatus: walletBalanceState.status,
+      balances: walletBalanceState.status === "ready"
+        ? Object.fromEntries(Object.entries(walletBalanceState.balances)
+          .filter(([, balance]) => typeof balance?.amount === "string")
+          .map(([symbol, balance]) => [symbol, balance.amount]))
+        : {},
+    },
+    self: { currentHumanProof: Boolean(payerAgent) },
+    spending: { todayNgn: accountLoading || accountIssue ? null : spent },
+    recentOrders: transactions.slice(0, 5).map((transaction) => ({
+      amountNgn: Number(transaction.amount),
+      network: transaction.network,
+      status: String(transaction.status || "").toLowerCase(),
+    })),
+  };
   const walletBalance = walletBalanceState.balances.CELO;
   const walletBalanceErrors = Object.values(walletBalanceState.balances).filter((balance) => balance.error);
   const walletValueText = hideBalance
@@ -647,21 +666,23 @@ function App() {
     setErc8004Busy(true);
     try {
       await connectedWallet.switchChain(42220);
-      const provider = await connectedWallet.getEthereumProvider();
       const transaction = {
         from: connectedWallet.address,
         to: CELO_ERC8004_IDENTITY_REGISTRY,
         data: registration.data,
       };
       const rpcParameters = await prepareCeloTransaction(transaction);
-      const hash = await provider.request({
-        method: "eth_sendTransaction",
-        params: [{
-          ...transaction,
-          ...rpcParameters,
-          value: "0x0",
-        }],
+      const { signature } = await signTransaction({
+        ...transaction,
+        chainId: 42220,
+        gasLimit: BigInt(rpcParameters.gas),
+        gasPrice: BigInt(rpcParameters.gasPrice),
+        nonce: BigInt(rpcParameters.nonce),
+        value: 0n,
+      }, {
+        address: connectedWallet.address,
       });
+      const hash = await broadcastSignedCeloTransaction(signature);
       setErc8004Receipt({ hash, status: "pending", agentId: null });
       let receipt;
       try {
@@ -1102,24 +1123,6 @@ function App() {
     });
   };
 
-  const runAutoTopUp = () => {
-    if (!autoTopUp || busy) return;
-    if (!payerAgent) {
-      notify(selfVerificationMessage, "warning");
-      openSelfVerification();
-      return;
-    }
-    notify("Low balance detected. The agent is following its ₦500 top-up rule.");
-    startPurchase({
-      phone,
-      network: "MTN",
-      amount: 500,
-      asset,
-      service: "airtime",
-      source: "AUTOPILOT RULE",
-    });
-  };
-
   const purchaseFromChat = (order) => startPurchase({
     phone: order.phone,
     network: order.network,
@@ -1145,16 +1148,6 @@ function App() {
     });
   };
 
-  const enableAutoTopUpFromChat = () => {
-    setAutoTopUp(true);
-    notify("Auto top-up rule is on.");
-  };
-
-  const disableAutoTopUpFromChat = () => {
-    setAutoTopUp(false);
-    notify("Auto top-up rule is off.");
-  };
-
   const parseCommand = () => {
     const text = command.trim();
     if (!text) {
@@ -1177,12 +1170,6 @@ function App() {
 
   const handleCommandKey = (event) => {
     if (event.key === "Enter") parseCommand();
-  };
-
-  const toggleAutoTopUp = () => {
-    const next = !autoTopUp;
-    setAutoTopUp(next);
-    notify(next ? "Auto top-up rule is on." : "Auto top-up rule is off.");
   };
 
   return (
@@ -1633,10 +1620,11 @@ function App() {
           </section>
 
           <AgentChat
-            autoTopUp={autoTopUp}
-            onEnableAutoTopUp={enableAutoTopUpFromChat}
-            onDisableAutoTopUp={disableAutoTopUpFromChat}
-            onRunAutoTopUp={runAutoTopUp}
+            authenticated={authenticated}
+            onLogin={login}
+            getAccessToken={getAccessToken}
+            identityToken={identityToken}
+            context={chatContext}
             onPurchase={purchaseFromChat}
             busy={busy}
             selfVerified={Boolean(payerAgent)}
@@ -1988,11 +1976,6 @@ function App() {
                   <span className="settings-icon"><Icon name="motion" size={17} /></span>
                   <span className="settings-copy"><strong>Reduced motion</strong><small>Turn off most interface animations.</small></span>
                   <button className={"settings-toggle " + (reducedMotion ? "on" : "")} role="switch" aria-checked={reducedMotion} aria-label="Toggle reduced motion" onClick={toggleReducedMotion}><span /></button>
-                </div>
-                <div className="settings-row">
-                  <span className="settings-icon"><Icon name="zap" size={17} /></span>
-                  <span className="settings-copy"><strong>Auto top-up rule</strong><small>{autoTopUp ? "Enabled · the agent prepares a ₦500 order when the low-balance action runs." : "Paused · enable it before using the low-balance action."}</small></span>
-                  <button className={"settings-toggle " + (autoTopUp ? "on" : "")} role="switch" aria-checked={autoTopUp} aria-label="Toggle auto top-up rule" onClick={toggleAutoTopUp}><span /></button>
                 </div>
               </article>
               <aside className="panel settings-safety-card">

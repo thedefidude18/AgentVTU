@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { prepareCeloTransaction } from "../src/celo-transaction.js";
+import { broadcastSignedCeloTransaction, prepareCeloTransaction } from "../src/celo-transaction.js";
 
 test("prepares a wallet transaction with estimated gas, fee, and pending nonce", async () => {
   const calls = [];
@@ -47,5 +47,28 @@ test("does not produce transaction parameters if all RPC reads fail", async () =
       },
     ),
     /No transaction was sent.*rate limited/,
+  );
+});
+
+test("broadcasts the wallet-signed transaction through the fallback RPC client", async () => {
+  const signedTransaction = "0xdeadbeef";
+  let submitted;
+  const client = {
+    sendRawTransaction: async (request) => {
+      submitted = request.serializedTransaction;
+      return "0x" + "1".repeat(64);
+    },
+  };
+
+  assert.equal(await broadcastSignedCeloTransaction(signedTransaction, client), "0x" + "1".repeat(64));
+  assert.equal(submitted, signedTransaction);
+});
+
+test("warns users to check history if signed transaction broadcast fails", async () => {
+  await assert.rejects(
+    broadcastSignedCeloTransaction("0xf00", {
+      sendRawTransaction: async () => { throw new Error("rate limited"); },
+    }),
+    /could not broadcast.*check the wallet transaction history.*rate limited/i,
   );
 });

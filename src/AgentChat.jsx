@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import SelfIdBadge from "./SelfIdBadge.jsx";
+import { getPrivyApiHeaders } from "./privy-api.js";
 
 const QUICK_PROMPTS = [
-  "Buy ₦500 MTN airtime for 08031234567",
-  "Turn on auto top-up",
-  "Simulate low balance",
+  "Help me buy MTN airtime",
+  "What can you tell me about my wallet?",
+  "How much have I spent on airtime today?",
 ];
 
 const tokens = ["cNGN", "USDC", "USDT"];
@@ -27,10 +28,11 @@ function ChatIcon({ name, size = 17 }) {
 }
 
 export default function AgentChat({
-  autoTopUp,
-  onEnableAutoTopUp,
-  onDisableAutoTopUp,
-  onRunAutoTopUp,
+  authenticated,
+  onLogin,
+  getAccessToken,
+  identityToken,
+  context,
   onPurchase,
   busy,
   selfVerified,
@@ -78,6 +80,10 @@ export default function AgentChat({
   const sendMessage = async (raw = input) => {
     const text = String(raw || "").trim();
     if (!text || chatBusy) return;
+    if (!authenticated) {
+      onLogin();
+      return;
+    }
     setError("");
     setInput("");
     const pendingAtSend = pendingOrder;
@@ -90,13 +96,15 @@ export default function AgentChat({
     setChatBusy(true);
 
     try {
+      const headers = await getPrivyApiHeaders(getAccessToken, identityToken, true);
       const response = await fetch("/api/chat", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers,
         body: JSON.stringify({
           messages: nextMessages
             .filter((message) => message.id !== "welcome")
             .map(({ role, content }) => ({ role, content })),
+          context,
         }),
       });
       const data = await response.json().catch(() => ({}));
@@ -125,21 +133,12 @@ export default function AgentChat({
           setPendingOrder(order);
         }
       } else if (action.type === "unsupported_network") {
-        addAssistantMessage("Chat purchases in this sprint support MTN only. I have not changed the network you asked for.");
-      } else if (action.type === "enable_auto_topup") {
-        onEnableAutoTopUp();
-      } else if (action.type === "disable_auto_topup") {
-        onDisableAutoTopUp();
-      } else if (action.type === "simulate_auto_topup") {
-        if (autoTopUp) {
-          onRunAutoTopUp();
-        } else {
-          addAssistantMessage("Auto top-up is off. Turn the rule on first, then ask me to simulate a low balance.");
-        }
+        if (!explanation) addAssistantMessage("Chat purchases in this sprint support MTN only. I have not changed the network you asked for.");
+      } else if (action.type === "unsupported_asset") {
+        if (!explanation) addAssistantMessage("Chat checkout currently supports cNGN only. I have not prepared a payment.");
       } else if (action.type === "confirm_pending") {
         if (pendingAtSend) {
           setPendingOrder(null);
-          addAssistantMessage("Submitting the confirmed order to the demo payment flow. Follow its receipt below.");
           onPurchase(pendingAtSend);
         } else {
           addAssistantMessage("There isn’t a prepared order waiting for confirmation.");
@@ -148,7 +147,7 @@ export default function AgentChat({
     } catch (requestError) {
       const message = requestError instanceof Error ? requestError.message : "The chat request failed.";
       setError(message);
-      addAssistantMessage("I couldn’t reach OpenRouter for that message. Check the chat setup and try again.");
+      addAssistantMessage("I couldn’t send that message. Check the status above and try again.");
     } finally {
       setChatBusy(false);
     }
@@ -156,13 +155,17 @@ export default function AgentChat({
 
   const confirmOrder = () => {
     if (!pendingOrder || busy) return;
+    if (!authenticated) {
+      onLogin();
+      return;
+    }
     if (!selfVerified) {
       onVerifySelf();
       return;
     }
     const order = pendingOrder;
     setPendingOrder(null);
-    addAssistantMessage("Submitting the order you approved to the demo payment flow. Follow its receipt below.");
+    addAssistantMessage("Submitting the order you approved to wallet checkout. Follow its receipt below.");
     onPurchase(order);
   };
 
@@ -171,8 +174,10 @@ export default function AgentChat({
       <div className="chat-conversation">
         <div className={"chat-self-status" + (selfVerified ? " verified" : " required")}>
           <SelfIdBadge verified={selfVerified} size="small" />
-          <div><strong>{selfVerified ? `Self Agent #${selfAgentId} verified` : "Self Agent ID required to purchase"}</strong><span>{selfVerified ? "Your current human proof is rechecked before checkout." : selfVerificationMessage}</span></div>
-          {!selfVerified && <button type="button" onClick={onVerifySelf}>Verify Self ID</button>}
+          <div><strong>{!authenticated ? "Sign in to connect your wallet" : selfVerified ? `Self Agent #${selfAgentId} verified` : "Self Agent ID required to purchase"}</strong><span>{!authenticated ? "Sign in to let the agent use your live account context and wallet checkout." : selfVerified ? "Your current human proof is rechecked before checkout." : selfVerificationMessage}</span></div>
+          {!authenticated
+            ? <button type="button" onClick={onLogin}>Sign in</button>
+            : !selfVerified && <button type="button" onClick={onVerifySelf}>Verify Self ID</button>}
         </div>
         <div className="chat-messages" data-empty={messages.length === 1 && messages[0].id === "welcome"} role="log" aria-live="polite" aria-label="Agent conversation">
           {messages.map((message) => (
@@ -204,9 +209,9 @@ export default function AgentChat({
                 <div><small>PAY WITH</small><strong>{pendingOrder.asset}</strong></div>
               </div>
               {!selfVerified && <div className="chat-order-self-required"><SelfIdBadge verified={false} size="small" /><span>{selfVerificationMessage}</span></div>}
-              <div className="chat-order-foot">The spend cap applies. Your wallet must approve payment, and delivery is confirmed by VTpass.</div>
+              <div className="chat-order-foot">Checkout gets the exact server quote. Your linked wallet must sign it; delivery is reported only after VTpass confirms.</div>
               <button className="chat-confirm" onClick={confirmOrder} disabled={busy}>
-                {busy ? "Agent is processing…" : selfVerified ? "Approve & run demo purchase" : "Verify Self ID to purchase"}
+                {busy ? "Waiting for wallet checkout…" : selfVerified ? "Continue to wallet approval" : "Verify Self ID to purchase"}
               </button>
             </div>
           )}
@@ -231,14 +236,14 @@ export default function AgentChat({
             value={input}
             onChange={(event) => setInput(event.target.value)}
             onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); sendMessage(); } }}
-            placeholder={connection === "needs-key" ? "Set the server API key to start chatting" : "Ask for MTN airtime or manage your rule…"}
-            disabled={chatBusy || connection === "needs-key"}
+            placeholder={!authenticated ? "Sign in to use your wallet-aware agent" : connection === "needs-key" ? "Set the server API key to start chatting" : "Ask about your wallet or MTN airtime…"}
+            disabled={!authenticated || chatBusy || connection === "needs-key"}
           />
-          <button className="chat-send" onClick={() => sendMessage()} disabled={chatBusy || connection !== "ready" || !input.trim()} aria-label="Send message">
+          <button className="chat-send" onClick={() => sendMessage()} disabled={!authenticated || chatBusy || connection !== "ready" || !input.trim()} aria-label="Send message">
             <ChatIcon name="send" size={16} />
           </button>
         </div>
-        <div className="chat-footnote"><ChatIcon name="shield" size={13} /><span>OpenRouter free models may route messages to third-party providers. Don’t send secrets.</span></div>
+        <div className="chat-footnote"><ChatIcon name="shield" size={13} /><span>Your messages (including phone numbers you type) and selected account snapshot—display name, Celo balances, Self verification, daily spend, and recent order summaries—go to OpenRouter and its selected provider. Wallet addresses and signing secrets are excluded; balances can be stale. Checkout rechecks your account and requires your wallet signature.</span></div>
       </div>
     </section>
   );

@@ -11,7 +11,7 @@ AgentVTU is a React/Vite app with a server API for MTN airtime checkout, Self Ag
 
 Only `VITE_PRIVY_APP_ID` and the public attribution tag are intended for the browser. Keep `PRIVY_APP_SECRET`, all VTpass keys, `X402_API_KEY`, and `OPENROUTER_API_KEY` server-side. `VTPASS_ALLOW_PRODUCTION` defaults to false. Configure the same hackathon-registered PayTo wallet in `X402_PAY_TO`.
 
-The chat calls OpenRouter through the server-side `/api/chat` route. Its key is never sent to the browser. The free-model route may pass prompts to third-party model providers; do not send wallet secrets, private keys, passwords, or identity credentials.
+The chat calls OpenRouter through the Privy-authenticated server-side `/api/chat` route. Its key is never sent to the browser. Each prompt includes the user-selected display name, Celo balance snapshot, Self verification state, daily spend, and recent order summaries; it excludes wallet addresses and phone numbers from the account snapshot. User messages (which may themselves contain phone numbers) and this account context are sent to OpenRouter and its selected model provider. Wallet signing secrets are never sent. Balance and identity snapshots can be stale and are not payment authorization. Chat checkout supports one-time MTN airtime purchases paid with cNGN; the app obtains a server quote and requires an explicit user confirmation and wallet signature. Automatic top-up is not available.
 
 ## Agent-to-agent airtime
 
@@ -60,13 +60,13 @@ The conversion uses the signed-in user’s connected Privy wallet, not the Altan
 
 ## Self identity gates
 
-Every purchase entry point (manual checkout, chat confirmation, auto top-up, and an accepted agent request) requires the connected wallet to have a currently verified Self Agent ID with a fresh human proof. The server rechecks this before creating or settling an order; a displayed badge is a status indicator, not an authorization token. Requesting agents must sign with Self, and the API checks the requester's and beneficiary's current proof before storing the request.
+Every purchase entry point (manual checkout, chat confirmation, and an accepted agent request) requires the connected wallet to have a currently verified Self Agent ID with a fresh human proof. The server rechecks this before creating or settling an order; a displayed badge is a status indicator, not an authorization token. Requesting agents must sign with Self, and the API checks the requester's and beneficiary's current proof before storing the request.
 
 The supplied Self badge is shown on the profile and account avatars, in chat, and in purchase review surfaces. Users without a current proof are routed to Profile to connect a wallet or start Self registration; no payment is attempted until the server confirms the proof.
 
 ## ERC-8004 identity registration
 
-The Profile page has a separate ERC-8004 registration action; it is not the Self Agent ID proof flow. It calls the official Celo Identity Registry at `0x8004A169FB4a3325136EB29fA0ceB6D2e539a432` from the connected wallet, uses an on-chain data-URI registration document, and appends the configured attribution suffix. The user must enter the public HTTPS AgentVTU URL and explicitly approve the Celo mainnet transaction in their wallet. The connected wallet becomes the public ERC-721 owner and initial `agentWallet`; registration costs Celo gas.
+The Profile page has a separate ERC-8004 registration action; it is not the Self Agent ID proof flow. It calls the official Celo Identity Registry at `0x8004A169FB4a3325136EB29fA0ceB6D2e539a432` from the connected wallet, uses an on-chain data-URI registration document, and appends the configured attribution suffix. The user must enter the public HTTPS AgentVTU URL and explicitly approve the Celo mainnet transaction in their wallet. The connected wallet signs the transaction in Privy; AgentVTU broadcasts that signed transaction through its Celo RPC fallback rather than relying on the wallet provider's rate-limited broadcast endpoint. The connected wallet becomes the public ERC-721 owner and initial `agentWallet`; registration costs Celo gas.
 
 The current web UI does not register ERC-8004 automatically and no live registration has been submitted. After a successful transaction, the UI displays its CeloScan link and the emitted agent ID.
 

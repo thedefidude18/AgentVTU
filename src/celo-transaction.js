@@ -28,6 +28,18 @@ export async function prepareCeloTransaction({ from, to, data }, client = celoRp
   }
 }
 
+export async function broadcastSignedCeloTransaction(serializedTransaction, client = celoRpc) {
+  try {
+    return await client.sendRawTransaction({ serializedTransaction });
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    throw new Error(
+      `Celo RPC could not broadcast the wallet-signed transaction. Check the wallet transaction history before retrying. ${detail}`,
+      { cause: error },
+    );
+  }
+}
+
 export function waitForCeloTransactionReceipt(hash, timeout = 120_000) {
   return celoRpc.waitForTransactionReceipt({ hash, timeout });
 }
