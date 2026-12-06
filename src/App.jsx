@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useIdentityToken, usePrivy, useWallets } from "@privy-io/react-auth";
+import { getIdentityToken, useIdentityToken, usePrivy, useWallets } from "@privy-io/react-auth";
 import { x402Client } from "@x402/core/client";
 import { x402HTTPClient } from "@x402/core/http";
 import { ExactEvmScheme } from "@x402/evm/exact/client";
@@ -351,6 +351,23 @@ function App() {
 
     return () => controller.abort();
   }, [connectedWallet?.address, walletBalanceRefresh]);
+
+  useEffect(() => {
+    if (!privyReady || !authenticated || identityToken) return undefined;
+    let cancelled = false;
+    getIdentityToken()
+      .then((token) => {
+        if (!token) throw new Error("Privy did not provide an identity token. Sign out and sign in again.");
+      })
+      .catch((error) => {
+        if (cancelled) return;
+        setVerifiedAgents([]);
+        setSelfAvailable(false);
+        setAccountIssue(error?.message || "Could not load the Privy identity token.");
+        setAccountLoading(false);
+      });
+    return () => { cancelled = true; };
+  }, [privyReady, authenticated, identityToken]);
 
   useEffect(() => {
     if (!privyReady || !authenticated || !walletsReady) {
