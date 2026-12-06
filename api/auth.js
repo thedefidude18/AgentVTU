@@ -123,6 +123,13 @@ export default async function handler(req, res) {
     if (body.action === "verify") return await verifyChallenge(req, res, body);
     throw new HttpError(400, "AUTH_ACTION_INVALID", "Choose a supported wallet authentication action.");
   } catch (error) {
+    if (!(error instanceof HttpError)) {
+      console.error("Wallet authentication request failed", {
+        name: error instanceof Error ? error.name : typeof error,
+        code: error && typeof error === "object" ? error.code : undefined,
+        message: error instanceof Error ? error.message : String(error),
+      });
+    }
     return sendHttpError(res, error);
   }
 }
