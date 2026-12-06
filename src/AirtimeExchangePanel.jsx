@@ -59,12 +59,7 @@ export default function AirtimeExchangePanel({
   };
 
   return (
-    <section className="account-page airtime-exchange-page" id="exchange-page">
-      <header className="account-page-heading">
-        <div><span className="section-kicker">AGENT-TO-AGENT</span><h2>Airtime exchange</h2><p>Request or approve MTN airtime between verified Self agents.</p></div>
-        <span className="page-status"><span /> {payerAgent ? `SELF AGENT #${payerAgent.agentId}` : "VERIFICATION REQUIRED"}</span>
-      </header>
-
+    <section className="account-page airtime-exchange-page" id="exchange-page" aria-label="Airtime exchange">
       <div className="airtime-exchange-grid">
         <article className="panel airtime-exchange-send">
           <div className="section-card-heading">

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { usePrivy, useWallets } from "@privy-io/react-auth";
+import { getIdentityToken, usePrivy, useWallets } from "@privy-io/react-auth";
 import { x402Client } from "@x402/core/client";
 import { x402HTTPClient } from "@x402/core/http";
 import { ExactEvmScheme } from "@x402/evm/exact/client";
@@ -15,6 +15,7 @@ import SelfIdBadge from "./SelfIdBadge.jsx";
 import TextileCorridorPanel from "./TextileCorridorPanel.jsx";
 import AirtimeExchangePanel from "./AirtimeExchangePanel.jsx";
 import { getPrivyApiHeaders } from "./privy-api.js";
+import { fetchCeloWalletBalances } from "./wallet-balances.js";
 
 const CAP = 5000;
 const TOKENS = ["cNGN", "USDC", "USDT"];
@@ -139,7 +140,7 @@ function Icon({ name, size = 18, className = "" }) {
 
 function TokenMark({ token, small = false }) {
   const className = "token-mark token-" + token.toLowerCase() + (small ? " token-mark-small" : "");
-  return <span aria-hidden="true" className={className}>{token === "cNGN" ? <img src="/assets/brands/cngn.png" alt="" /> : token === "USDC" ? "$" : "₮"}</span>;
+  return <span aria-hidden="true" className={className}>{token === "cNGN" ? <img src="/assets/brands/cngn.png" alt="" /> : token === "USDC" ? "$" : token === "USDT" ? "₮" : "C"}</span>;
 }
 
 function AirtimeDropdown({ label, value, options, onChange, className }) {
@@ -216,6 +217,8 @@ function App() {
   const [spent, setSpent] = useState(0);
   const [autoTopUp, setAutoTopUp] = useState(false);
   const [hideBalance, setHideBalance] = useState(false);
+  const [walletBalanceState, setWalletBalanceState] = useState({ status: "idle", balances: {}, error: "" });
+  const [walletBalanceRefresh, setWalletBalanceRefresh] = useState(0);
   const [command, setCommand] = useState("");
   const [commandNote, setCommandNote] = useState("");
   const [formError, setFormError] = useState("");
@@ -279,7 +282,17 @@ function App() {
   const orderAmount = service === "data" ? PLANS[plan].amount : Number(amount) || 0;
   const mobileAirtimeAmount = Number(amount) || 0;
   const progress = Math.min(100, (spent / CAP) * 100);
-  const walletValueText = hideBalance ? "••••••" : connectedWallet ? "Balance unavailable" : "Connect wallet";
+  const walletBalance = walletBalanceState.balances.CELO;
+  const walletBalanceErrors = Object.values(walletBalanceState.balances).filter((balance) => balance.error);
+  const walletValueText = hideBalance
+    ? "••••••"
+    : !connectedWallet
+      ? "Connect wallet"
+      : walletBalance?.amount !== null && walletBalance?.amount !== undefined
+        ? `${walletBalance.amount} CELO`
+        : walletBalanceState.status === "loading" || walletBalanceState.status === "idle"
+          ? "Loading…"
+          : "Unavailable";
 
   const dismissToast = (id) => {
     const timer = toastTimers.current.get(id);
@@ -307,6 +320,36 @@ function App() {
     toastTimers.current.clear();
     if (celebrationTimer.current) window.clearTimeout(celebrationTimer.current);
   }, []);
+
+  useEffect(() => {
+    if (!connectedWallet?.address) {
+      setWalletBalanceState({ status: "idle", balances: {}, error: "" });
+      return;
+    }
+
+    const controller = new AbortController();
+    setWalletBalanceState({ status: "loading", balances: {}, error: "" });
+    fetchCeloWalletBalances(connectedWallet.address, { signal: controller.signal })
+      .then((balances) => {
+        if (controller.signal.aborted) return;
+        const nativeBalance = balances.CELO;
+        setWalletBalanceState({
+          status: nativeBalance?.amount !== null ? "ready" : "error",
+          balances,
+          error: nativeBalance?.error || "",
+        });
+      })
+      .catch((error) => {
+        if (controller.signal.aborted) return;
+        setWalletBalanceState({
+          status: "error",
+          balances: {},
+          error: error instanceof Error ? error.message : String(error),
+        });
+      });
+
+    return () => controller.abort();
+  }, [connectedWallet?.address, walletBalanceRefresh]);
 
   useEffect(() => {
     if (!privyReady || !authenticated || !walletsReady) {
@@ -1359,7 +1402,7 @@ function App() {
 
           <section className="metric-grid" aria-label="Agent overview">
             <article className="metric-card balance-metric">
-              <div className="metric-top"><span className="metric-icon green"><Icon name="wallet" size={19} /></span><span className="metric-caption">TOTAL WALLET VALUE</span><button className="eye-button" onClick={() => setHideBalance((value) => !value)} aria-label={hideBalance ? "Show balance" : "Hide balance"}>{hideBalance ? "Show" : "Hide"}</button></div>
+              <div className="metric-top"><span className="metric-icon green"><Icon name="wallet" size={19} /></span><span className="metric-caption">CELO BALANCE</span><button className="eye-button" onClick={() => setHideBalance((value) => !value)} aria-label={hideBalance ? "Show balance" : "Hide balance"}>{hideBalance ? "Show" : "Hide"}</button></div>
               <div className="metric-value wallet-total-value">{walletValueText}</div>
               <div className="metric-foot"><span className="foot-dot green-dot" />{connectedWallet ? connectedWallet.address.slice(0, 6) + "…" + connectedWallet.address.slice(-4) : "Sign in to connect your Privy wallet"}</div>
             </article>
@@ -1631,9 +1674,9 @@ function App() {
 
           <section className="account-page wallet-page" id="wallet-page">
             <article className="wallet-hero">
-              <div className="wallet-hero-top"><span className="wallet-hero-label">TOTAL WALLET VALUE</span><span className="wallet-hero-mark"><Icon name="wallet" size={20} /></span></div>
+              <div className="wallet-hero-top"><span className="wallet-hero-label">CELO BALANCE</span><span className="wallet-hero-mark"><Icon name="wallet" size={20} /></span></div>
               <div className="wallet-hero-total">{walletValueText}</div>
-              <div className="wallet-hero-foot"><span><i />{connectedWallet ? connectedWallet.address : "No wallet connected"}</span><span>On-chain balances not indexed</span></div>
+              <div className="wallet-hero-foot"><span><i />{connectedWallet ? `${connectedWallet.address.slice(0, 6)}…${connectedWallet.address.slice(-4)}` : "No wallet connected"}</span><span>{walletBalanceState.status === "loading" ? "Fetching Celo balances…" : walletBalanceState.status === "error" ? "Balance refresh needed" : walletBalanceState.status === "ready" ? "Celo Mainnet" : "Connect wallet to view balances"}</span></div>
               <div className="wallet-hero-actions">
                 <button className="lime-button" onClick={() => setHideBalance((value) => !value)}>{hideBalance ? "Show balances" : "Hide balances"}</button>
                 <button className="hero-secondary" onClick={() => navigateToPage(navItem("activity"))}>View activity <Icon name="arrow" size={15} /></button>
@@ -1643,15 +1686,22 @@ function App() {
               <article className="panel wallet-holdings">
                 <div className="section-card-heading"><div><span className="section-kicker">YOUR ASSETS</span><h3>Holdings</h3></div><span className="holdings-count">CELO MAINNET</span></div>
                 <div className="wallet-assets wallet-assets-large">
-                  {TOKENS.map((token) => (
+                  {["CELO", ...TOKENS].map((token) => (
                     <div className="wallet-asset" key={token}>
                       <TokenMark token={token} />
-                      <div className="wallet-asset-copy"><strong>{token}</strong><span>{token === "cNGN" ? "Celo · Naira stablecoin" : "Celo · USD stablecoin"}</span></div>
-                      <div className="wallet-asset-value"><strong>{hideBalance ? "••••" : "—"}</strong><span>{connectedWallet ? "Balance unavailable" : "Connect wallet"}</span></div>
+                      <div className="wallet-asset-copy"><strong>{token}</strong><span>{token === "CELO" ? "Celo · native token" : token === "cNGN" ? "Celo · Naira stablecoin" : "Celo · USD stablecoin"}</span></div>
+                      <div className="wallet-asset-value">
+                        <strong>{hideBalance ? "••••" : walletBalanceState.balances[token]?.amount ?? (walletBalanceState.status === "loading" ? "…" : "—")}</strong>
+                        <span>{!connectedWallet ? "Connect wallet" : walletBalanceState.balances[token]?.error ? "Unavailable" : walletBalanceState.status === "loading" ? "Loading" : "Celo Mainnet"}</span>
+                      </div>
                     </div>
                   ))}
                 </div>
-                <div className="wallet-note"><span className="wallet-note-dot" /><span>Token balances are not shown until cNGN contract metadata is configured.</span></div>
+                <div className="wallet-note" role="status" aria-live="polite">
+                  <span className="wallet-note-dot" />
+                  <span>{!connectedWallet ? "Connect a wallet to read balances from Celo Mainnet." : walletBalanceState.status === "loading" ? "Reading balances from Celo Mainnet…" : walletBalanceState.error || (walletBalanceErrors.length ? "Some asset balances could not be loaded." : "Balances read directly from Celo Mainnet.")}</span>
+                  {connectedWallet && <button className="text-button" type="button" disabled={walletBalanceState.status === "loading"} onClick={() => setWalletBalanceRefresh((value) => value + 1)}>Refresh</button>}
+                </div>
               </article>
               <aside className="panel wallet-connect-card">
                 <span className="wallet-connect-icon"><Icon name="shield" size={20} /></span>
