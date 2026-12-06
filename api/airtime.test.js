@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { ACTIVE_CAP_STATES, matchesSelfAgentPublicKey, validatePaymentPayload } from "./airtime.js";
-import { validateTaggedCngnTransfer } from "./_direct-airtime-payment.js";
+import {
+  isDistinctDirectPaymentRecipient,
+  validateTaggedCngnTransfer,
+} from "./_direct-airtime-payment.js";
 import {
   getCeloDirectPaymentConfig,
   matchesTestnetAirtimeRegistration,
@@ -97,6 +100,13 @@ test("direct airtime payment configuration does not require the x402 facilitator
   }
 });
 
+test("direct airtime payment recipient must differ from the payer wallet", () => {
+  const payer = "0x2222222222222222222222222222222222222222";
+  assert.equal(isDistinctDirectPaymentRecipient("0x1111111111111111111111111111111111111111", payer), true);
+  assert.equal(isDistinctDirectPaymentRecipient(payer.toUpperCase(), payer), false);
+  assert.equal(isDistinctDirectPaymentRecipient("", payer), false);
+});
+
 test("Altana session public key must match the verified Self agent address", () => {
   const account = privateKeyToAccount("0x" + "0".repeat(63) + "1");
   assert.equal(matchesSelfAgentPublicKey(account.publicKey, account.address), true);
@@ -180,7 +190,31 @@ test("direct airtime payment must be a successful exact Celo transfer carrying t
   assert.equal(validateTaggedCngnTransfer({ ...transaction, to: payTo }, receipt, expected), false);
   assert.equal(validateTaggedCngnTransfer(transaction, { ...receipt, status: "reverted" }, expected), false);
   assert.equal(validateTaggedCngnTransfer(transaction, receipt, { ...expected, amount: amount + 1n }), false);
-  assert.equal(validateTaggedCngnTransfer(transaction, receipt, { ...expected, payTo: walletAddress }), false);
   assert.equal(validateTaggedCngnTransfer(transaction, receipt, { ...expected, attributionCode: "celo_111111111111" }), false);
   assert.equal(validateTaggedCngnTransfer(transaction, { ...receipt, logs: [] }, expected), false);
+
+  const selfCalldata = encodeFunctionData({
+    abi: transferAbi,
+    functionName: "transfer",
+    args: [walletAddress, amount],
+  });
+  const selfTransaction = {
+    ...transaction,
+    input: appendCeloAttribution(selfCalldata, attributionCode),
+  };
+  const selfReceipt = {
+    ...receipt,
+    logs: [{
+      ...receipt.logs[0],
+      topics: encodeEventTopics({
+        abi: transferAbi,
+        eventName: "Transfer",
+        args: { from: walletAddress, to: walletAddress },
+      }),
+    }],
+  };
+  assert.equal(validateTaggedCngnTransfer(selfTransaction, selfReceipt, {
+    ...expected,
+    payTo: walletAddress,
+  }), false);
 });

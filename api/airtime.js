@@ -2,7 +2,11 @@ import { decodePaymentSignatureHeader, encodePaymentRequiredHeader, encodePaymen
 import { getAgentInfo } from "@selfxyz/agent-sdk/dist/registration-flow.js";
 import { publicKeyToAddress } from "viem/accounts";
 import { getCeloAttributionCode } from "./_celo-attribution.js";
-import { getDirectCeloTransfer, validateTaggedCngnTransfer } from "./_direct-airtime-payment.js";
+import {
+  getDirectCeloTransfer,
+  isDistinctDirectPaymentRecipient,
+  validateTaggedCngnTransfer,
+} from "./_direct-airtime-payment.js";
 import {
   HttpError,
   getCeloDirectPaymentConfig,
@@ -381,7 +385,15 @@ async function createOrLoadOrder(pool, userId, body, walletAddress, agent, payme
       if ((order.agent_request_id || null) !== agentRequestId) {
         throw new HttpError(409, "IDEMPOTENCY_CONFLICT", "This idempotency key is already bound to a different agent request.");
       }
-      if (order.status === "payment_required") vtpassBaseUrl();
+      if (order.status === "payment_required") {
+        vtpassBaseUrl();
+        if (paymentMethod === "direct_tagged") {
+          const directConfig = getCeloDirectPaymentConfig();
+          if (!isDistinctDirectPaymentRecipient(directConfig.payTo, walletAddress)) {
+            throw new HttpError(503, "PAY_TO_SELF_TRANSFER", "The configured Celo payment recipient must be different from the paying wallet.");
+          }
+        }
+      }
       await client.query("COMMIT");
       return order;
     }
@@ -428,9 +440,11 @@ async function createOrLoadOrder(pool, userId, body, walletAddress, agent, payme
     }
     vtpassBaseUrl();
     const provisional = { amount_ngn: amount, phone };
-    const challenge = paymentRequired(provisional, paymentMethod === "direct_tagged"
-      ? getCeloDirectPaymentConfig()
-      : getCeloPaymentConfig());
+    const directConfig = paymentMethod === "direct_tagged" ? getCeloDirectPaymentConfig() : null;
+    if (directConfig && !isDistinctDirectPaymentRecipient(directConfig.payTo, walletAddress)) {
+      throw new HttpError(503, "PAY_TO_SELF_TRANSFER", "The configured Celo payment recipient must be different from the paying wallet.");
+    }
+    const challenge = paymentRequired(provisional, directConfig || getCeloPaymentConfig());
     if (paymentMethod === "direct_tagged") {
       challenge.paymentMethod = "direct_tagged";
       challenge.attributionTag = getCeloAttributionCode();
@@ -487,6 +501,25 @@ async function confirmDirectAirtimePayment(pool, order) {
     throw new HttpError(402, "PAYMENT_TX_REVERTED", "Celo reverted the token transfer. No airtime was requested; start a new order to try again.");
   }
 
+  const requirement = order.payment_required?.accepts?.[0];
+  if (!isDistinctDirectPaymentRecipient(requirement?.payTo, order.wallet_address)) {
+    const rejected = await pool.query(
+      `UPDATE airtime_orders
+       SET status = 'settlement_unknown', failure_code = 'PAY_TO_SELF_TRANSFER', updated_at = now()
+       WHERE id = $1 AND status = 'settling' AND submitted_tx_hash = $2
+       RETURNING *`,
+      [order.id, hash],
+    );
+    if (rejected.rows[0]) {
+      await updateAgentRequestStatus(pool, rejected.rows[0], "settlement_unknown");
+      await pool.query(
+        "INSERT INTO airtime_order_events (order_id,event_type,detail) VALUES ($1,'payment_recipient_is_payer',$2::jsonb)",
+        [order.id, JSON.stringify({ transaction: hash })],
+      );
+    }
+    throw new HttpError(409, "PAY_TO_SELF_TRANSFER", "The transfer went back to the paying wallet, so no airtime payment was received. Do not retry until the payment recipient is corrected.");
+  }
+
   const blockTimestamp = Number(block.timestamp) * 1000;
   const orderCreatedAt = new Date(order.created_at).getTime();
   const quoteExpiresAt = new Date(order.expires_at).getTime();
@@ -510,7 +543,6 @@ async function confirmDirectAirtimePayment(pool, order) {
     throw new HttpError(409, "PAYMENT_TX_OUTSIDE_QUOTE", "The transfer was mined outside this quote's validity window. No airtime was requested; contact support before retrying.");
   }
 
-  const requirement = order.payment_required?.accepts?.[0];
   const valid = validateTaggedCngnTransfer(transaction, receipt, {
     walletAddress: order.wallet_address,
     payTo: requirement?.payTo,

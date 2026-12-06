@@ -30,6 +30,12 @@ export function getDirectTransferCeloClient() {
   return celoClient;
 }
 
+export function isDistinctDirectPaymentRecipient(payTo, payerWallet) {
+  const recipient = String(payTo || "").toLowerCase();
+  const payer = String(payerWallet || "").toLowerCase();
+  return Boolean(recipient && payer && recipient !== payer);
+}
+
 export function validateTaggedCngnTransfer(transaction, receipt, {
   walletAddress,
   payTo,
@@ -42,6 +48,7 @@ export function validateTaggedCngnTransfer(transaction, receipt, {
   const token = String(tokenAddress || "").toLowerCase();
   const input = String(transaction?.input || "").toLowerCase();
   if (!transaction || !receipt || receipt.status !== "success") return false;
+  if (!wallet || wallet === recipient) return false;
   if (Number(transaction.chainId) !== 42220 || BigInt(transaction.value || 0n) !== 0n) return false;
   if (String(transaction.from || "").toLowerCase() !== wallet
       || String(transaction.to || "").toLowerCase() !== token) return false;
