@@ -75,7 +75,7 @@ export default function TextileCorridorPanel({ authenticated, wallet }) {
   };
 
   const validForm = () => {
-    if (!wallet?.address || !authenticated) throw new Error("Connect and sign in with your WalletConnect wallet first.");
+    if (!wallet?.address || !authenticated) throw new Error("Connect and sign in with your wallet first.");
     if (!recipientName.trim()) throw new Error("Enter the name of the independent recipient.");
     if (!isAddress(recipientAddress)) throw new Error("Enter a valid Celo recipient wallet address.");
     if (recipientAddress.toLowerCase() === wallet.address.toLowerCase()) {
@@ -311,7 +311,7 @@ export default function TextileCorridorPanel({ authenticated, wallet }) {
       </div>
 
       <p className="textile-wallet-note">
-        This uses your connected WalletConnect wallet, not Altana. The agent wallet and Self session keys are never used. The Celo swap is Textile-tagged; USDT approvals and the final cNGN transfer carry the configured Celo attribution tag.
+        This uses your connected wallet, not Altana. The agent wallet and Self session keys are never used. The Celo swap is Textile-tagged; USDT approvals and the final cNGN transfer carry the configured Celo attribution tag.
       </p>
 
       <div className="textile-form">
@@ -326,7 +326,7 @@ export default function TextileCorridorPanel({ authenticated, wallet }) {
         </button>
       </div>
 
-      {!authenticated && <p className="textile-message">Connect and sign in with WalletConnect to request a quote.</p>}
+      {!authenticated && <p className="textile-message">Connect and sign in with your wallet to request a quote.</p>}
       {quote && (
         <div className="textile-quote">
           <div className="textile-quote-title"><strong>Review firm quote</strong><span>Expires {new Date(quote.quote.expiresAt).toLocaleTimeString()}</span></div>

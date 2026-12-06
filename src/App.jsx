@@ -204,7 +204,7 @@ function NetworkMark({ item, className = "network-logo" }) {
 }
 
 function App() {
-  const { ready: authReady, authenticated, login, logout, linkWallet, wallets, walletsReady, signTransaction, user, error: walletAuthError, busy: authBusy } = useWalletAuth();
+  const { ready: authReady, authenticated, connectionType, login, loginWithWalletConnect, logout, linkWallet, wallets, walletsReady, signTransaction, user, error: walletAuthError, busy: authBusy } = useWalletAuth();
   const [activeNav, setActiveNav] = useState("overview");
   const [service, setService] = useState("airtime");
   const [mobileServiceType, setMobileServiceType] = useState("airtime");
@@ -1009,7 +1009,7 @@ function App() {
         const paymentRequired = httpClient.getPaymentRequiredResponse((name) => initial.headers.get(name), result);
         const paymentPayload = await httpClient.createPaymentPayload(paymentRequired);
         const paymentHeader = httpClient.encodePaymentSignatureHeader(paymentPayload);
-        logs.push({ title: "Payment signing", detail: "The connected WalletConnect wallet signed the x402 authorization.", status: "SIGNED", tone: "success" });
+        logs.push({ title: "Payment signing", detail: "The connected wallet signed the x402 authorization.", status: "SIGNED", tone: "success" });
         setReceipt((current) => current ? { ...current, logs: [...logs] } : current);
         const paid = await fetch("/api/airtime", {
           method: "POST",
@@ -1041,7 +1041,7 @@ function App() {
       });
       if (initial.status === 402) {
         logs.push({ title: "HTTP 402 payment required", detail: "Celo returned an exact cNGN payment requirement for this order.", status: "402", tone: "warning" });
-        logs.push({ title: "Payment signing", detail: "The connected WalletConnect wallet signed the x402 authorization.", status: "SIGNED", tone: "success" });
+        logs.push({ title: "Payment signing", detail: "The connected wallet signed the x402 authorization.", status: "SIGNED", tone: "success" });
         logs.push({ title: "Retry with payment header", detail: "The paid request was retried with the x402 signature header.", status: "RETRIED", tone: "success" });
       }
       if (actual.settlementHash) logs.push({
@@ -1417,7 +1417,7 @@ function App() {
             <article className="metric-card balance-metric">
               <div className="metric-top"><span className="metric-icon green"><Icon name="wallet" size={19} /></span><span className="metric-caption">CELO BALANCE</span><button className="eye-button" onClick={() => setHideBalance((value) => !value)} aria-label={hideBalance ? "Show balance" : "Hide balance"}>{hideBalance ? "Show" : "Hide"}</button></div>
               <div className="metric-value wallet-total-value">{walletValueText}</div>
-              <div className="metric-foot"><span className="foot-dot green-dot" />{connectedWallet ? connectedWallet.address.slice(0, 6) + "…" + connectedWallet.address.slice(-4) : "Connect your WalletConnect wallet"}</div>
+              <div className="metric-foot"><span className="foot-dot green-dot" />{connectedWallet ? connectedWallet.address.slice(0, 6) + "…" + connectedWallet.address.slice(-4) : "Connect your wallet"}</div>
             </article>
             <article className="metric-card">
               <div className="metric-top"><span className="metric-icon violet"><Icon name="activity" size={19} /></span><span className="metric-caption">SPENT TODAY</span><span className="metric-chip">DAILY CAP</span></div>
@@ -1718,14 +1718,19 @@ function App() {
               <aside className="panel wallet-connect-card">
                 <span className="wallet-connect-icon"><Icon name="shield" size={20} /></span>
                 <span className="section-kicker">WALLET CONNECTION</span>
-                <h3>{authenticated ? "WalletConnect" : "Connect your wallet"}</h3>
-                <p>{connectedWallet ? connectedWallet.address : "Sign in and link an Ethereum wallet to verify Self Agent ID and sign payments."}</p>
+                <h3>{authenticated ? connectionType === "browser" ? "Browser wallet" : "WalletConnect" : "Connect your wallet"}</h3>
+                <p>{connectedWallet ? connectedWallet.address : "Connect a Chrome extension wallet or use WalletConnect to verify Self Agent ID and sign payments."}</p>
                 <div className="connection-line"><SelfIdBadge verified={Boolean(payerAgent)} size="small" /><span>{connectedWallet ? "Connected · Celo mainnet" : "Not connected"}</span><small>{accountLoading ? "CHECKING" : payerAgent ? "SELF VERIFIED" : selfAvailable ? "SELF ID REQUIRED" : "SELF UNAVAILABLE"}</small></div>
                 <button className="outline-button" onClick={() => {
                   if (!authenticated) login();
                   else if (!connectedWallet) linkWallet();
                   else logout();
                 }}>{authenticated ? "Disconnect wallet" : connectedWallet ? "Sign in" : "Connect & sign in"} <Icon name="arrow" size={14} /></button>
+                {!authenticated && (
+                  <button className="text-button wallet-connect-alternative" type="button" disabled={authBusy} onClick={loginWithWalletConnect}>
+                    Use WalletConnect instead
+                  </button>
+                )}
               </aside>
             </div>
             <TextileCorridorPanel
@@ -2083,7 +2088,7 @@ function App() {
             </div>
             <div className="mobile-airtime-review-wallet">
               <span className="mobile-airtime-method-icon"><TokenMark token={asset} small /></span>
-              <span><strong>WalletConnect wallet</strong><small>{connectedWallet ? connectedWallet.address.slice(0, 7) + "…" + connectedWallet.address.slice(-5) : "Connect a wallet to continue"}</small></span>
+              <span><strong>Connected wallet</strong><small>{connectedWallet ? connectedWallet.address.slice(0, 7) + "…" + connectedWallet.address.slice(-5) : "Connect a wallet to continue"}</small></span>
               <span className={connectedWallet ? "mobile-airtime-connected" : "mobile-airtime-disconnected"}>{connectedWallet ? "Connected" : "Required"}</span>
             </div>
             <div className={"mobile-airtime-self-status" + (payerAgent ? " verified" : " required")}>

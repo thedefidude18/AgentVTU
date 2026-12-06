@@ -768,6 +768,7 @@ button:focus-visible, input:focus-visible { outline-color: rgba(119, 165, 74, .3
 .outline-button { width: 100%; border-color: #e6ece2; background: #fff; color: #000000; }
 .wallet-recent { margin-top: 14px; }
 .text-button { display: inline-flex; align-items: center; gap: 5px; padding: 7px 2px; border: 0; background: transparent; color: #000000; cursor: pointer; font-size: 8px; font-weight: 800; }
+.wallet-connect-alternative { margin-top: 8px; color: #557547; }
 .wallet-transaction-list { margin-top: 11px; }
 .wallet-transaction { display: flex; align-items: center; gap: 10px; min-height: 56px; border-bottom: 1px solid #eff2ed; }
 .wallet-transaction:last-child { border-bottom: 0; }
