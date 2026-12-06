@@ -4,3 +4,4 @@ node_modules
 dist
 .npm-cache
 .env*
+api/*.test.js
