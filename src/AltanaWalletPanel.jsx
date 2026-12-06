@@ -32,6 +32,9 @@ function readSavedWallet() {
 }
 
 function errorText(error) {
+  if (error?.name === "NotAllowedError") {
+    return "The browser or Windows Hello did not complete the passkey request. No Altana wallet provisioning was started. Open this HTTPS site directly in Chrome or Edge, make sure Windows Hello PIN/passkey is set up, and approve the system prompt before it times out.";
+  }
   return error instanceof Error ? error.message : String(error);
 }
 

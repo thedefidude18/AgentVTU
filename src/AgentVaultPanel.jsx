@@ -5,7 +5,7 @@ function errorText(error) {
   return error instanceof Error ? error.message : String(error);
 }
 
-export default function AgentVaultPanel({ authenticated, getAccessToken }) {
+export default function AgentVaultPanel({ authenticated, getAccessToken, identityToken }) {
   const [status, setStatus] = useState(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -14,7 +14,7 @@ export default function AgentVaultPanel({ authenticated, getAccessToken }) {
     setBusy(true);
     setError("");
     try {
-      const headers = await getPrivyApiHeaders(getAccessToken);
+      const headers = await getPrivyApiHeaders(getAccessToken, identityToken);
       const response = await fetch("/api/agent-vault", { headers });
       const result = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(result.error || "Could not check the Agent Vault setup.");

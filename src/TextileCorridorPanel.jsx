@@ -49,7 +49,7 @@ function hasExpectedTransfer(receipt, sender, recipient, amount) {
   }) === true;
 }
 
-export default function TextileCorridorPanel({ authenticated, wallet, getAccessToken }) {
+export default function TextileCorridorPanel({ authenticated, wallet, getAccessToken, identityToken }) {
   const [sellAmount, setSellAmount] = useState("5");
   const [recipientName, setRecipientName] = useState("");
   const [recipientAddress, setRecipientAddress] = useState("");
@@ -62,7 +62,7 @@ export default function TextileCorridorPanel({ authenticated, wallet, getAccessT
   const [notice, setNotice] = useState("");
 
   const requestApi = async (body) => {
-    const headers = await getPrivyApiHeaders(getAccessToken, true);
+    const headers = await getPrivyApiHeaders(getAccessToken, identityToken, true);
     const response = await fetch("/api/textile-corridor", {
       method: "POST",
       headers,

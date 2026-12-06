@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { getIdentityToken, usePrivy, useWallets } from "@privy-io/react-auth";
+import { useIdentityToken, usePrivy, useWallets } from "@privy-io/react-auth";
 import { x402Client } from "@x402/core/client";
 import { x402HTTPClient } from "@x402/core/http";
 import { ExactEvmScheme } from "@x402/evm/exact/client";
@@ -203,6 +203,7 @@ function NetworkMark({ item, className = "network-logo" }) {
 
 function App() {
   const { ready: privyReady, authenticated, login, logout, linkWallet, getAccessToken, user } = usePrivy();
+  const { identityToken } = useIdentityToken();
   const { wallets, ready: walletsReady } = useWallets();
   const [activeNav, setActiveNav] = useState("overview");
   const [service, setService] = useState("airtime");
@@ -355,16 +356,20 @@ function App() {
     if (!privyReady || !authenticated || !walletsReady) {
       setVerifiedAgents([]);
       setAgentRequests([]);
+      setAccountLoading(false);
+      return;
+    }
+    if (!identityToken) {
+      setAccountLoading(true);
       return;
     }
     let cancelled = false;
     setAccountLoading(true);
     (async () => {
       try {
-        const [accessToken, identityToken] = await Promise.all([getAccessToken(), getIdentityToken()]);
-        if (!accessToken || !identityToken) throw new Error("Privy session expired. Sign in again.");
+        const headers = await getPrivyApiHeaders(getAccessToken, identityToken);
         const response = await fetch("/api/account", {
-          headers: { Authorization: `Bearer ${accessToken}`, "X-Privy-Identity-Token": identityToken },
+          headers,
         });
         const payload = await response.json().catch(() => ({}));
         if (!response.ok) throw new Error(payload.error || "Could not load linked account details.");
@@ -398,10 +403,10 @@ function App() {
       }
     })();
     return () => { cancelled = true; };
-  }, [privyReady, authenticated, walletsReady, accountRefreshKey, getAccessToken]);
+  }, [privyReady, authenticated, walletsReady, identityToken, accountRefreshKey, getAccessToken]);
 
   useEffect(() => {
-    if (!privyReady || !authenticated || !connectedWallet || !payerAgent) {
+    if (!privyReady || !authenticated || !identityToken || !connectedWallet || !payerAgent) {
       setAgentRequests([]);
       setAgentRequestsError("");
       setAgentRequestsLoading(false);
@@ -411,7 +416,7 @@ function App() {
     setAgentRequestsLoading(true);
     (async () => {
       try {
-        const headers = await getPrivyApiHeaders(getAccessToken);
+        const headers = await getPrivyApiHeaders(getAccessToken, identityToken);
         const query = new URLSearchParams({
           inbox: "1",
           walletAddress: connectedWallet.address,
@@ -431,14 +436,14 @@ function App() {
       }
     })();
     return () => { cancelled = true; };
-  }, [privyReady, authenticated, connectedWallet?.address, payerAgent?.agentId, getAccessToken]);
+  }, [privyReady, authenticated, identityToken, connectedWallet?.address, payerAgent?.agentId, getAccessToken]);
 
   const acceptAgentRequest = async (request) => {
     if (!connectedWallet || !payerAgent || agentRequestBusy) return;
     setAgentRequestBusy(request.id);
     setAgentRequestsError("");
     try {
-      const headers = await getPrivyApiHeaders(getAccessToken, true);
+      const headers = await getPrivyApiHeaders(getAccessToken, identityToken, true);
       const query = new URLSearchParams({ action: "accept", requestId: request.id });
       const response = await fetch(`/api/agent-requests?${query}`, {
         method: "POST",
@@ -469,7 +474,7 @@ function App() {
   }, []);
 
   useEffect(() => {
-    if (!privyReady || !authenticated) {
+    if (!privyReady || !authenticated || !identityToken) {
       setNotificationFeed([]);
       setNotificationUnreadCount(0);
       setNotificationError("");
@@ -483,7 +488,7 @@ function App() {
       if (refreshing) return;
       refreshing = true;
       try {
-        const headers = await getPrivyApiHeaders(getAccessToken);
+        const headers = await getPrivyApiHeaders(getAccessToken, identityToken);
         const [notificationResponse, referralResponse] = await Promise.all([
           fetch("/api/notifications", { headers }),
           fetch("/api/referrals", { headers }),
@@ -521,16 +526,16 @@ function App() {
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [privyReady, authenticated, getAccessToken]);
+  }, [privyReady, authenticated, identityToken, getAccessToken]);
 
   useEffect(() => {
-    if (!privyReady || !authenticated) return undefined;
+    if (!privyReady || !authenticated || !identityToken) return undefined;
     const pendingCode = readPreference("agentvtu.pendingReferral", "");
     if (!pendingCode) return undefined;
     let cancelled = false;
     (async () => {
       try {
-        const headers = await getPrivyApiHeaders(getAccessToken, true);
+        const headers = await getPrivyApiHeaders(getAccessToken, identityToken, true);
         const response = await fetch("/api/referrals", {
           method: "POST",
           headers,
@@ -553,18 +558,14 @@ function App() {
       }
     })();
     return () => { cancelled = true; };
-  }, [privyReady, authenticated, getAccessToken]);
+  }, [privyReady, authenticated, identityToken, getAccessToken]);
 
   const refreshAgentRegistration = async (registrationId) => {
     if (!registrationId) return null;
-    const [accessToken, identityToken] = await Promise.all([getAccessToken(), getIdentityToken()]);
+    const headers = await getPrivyApiHeaders(getAccessToken, identityToken, true);
     const response = await fetch("/api/agent-registration", {
       method: "POST",
-      headers: {
-        Authorization: `Bearer ${accessToken}`,
-        "X-Privy-Identity-Token": identityToken,
-        "Content-Type": "application/json",
-      },
+      headers,
       body: JSON.stringify({ action: "status", id: registrationId }),
     });
     const payload = await response.json().catch(() => ({}));
@@ -584,14 +585,10 @@ function App() {
     }
     setRegistrationBusy(true);
     try {
-      const [accessToken, identityToken] = await Promise.all([getAccessToken(), getIdentityToken()]);
+      const headers = await getPrivyApiHeaders(getAccessToken, identityToken, true);
       const response = await fetch("/api/agent-registration", {
         method: "POST",
-        headers: {
-          Authorization: `Bearer ${accessToken}`,
-          "X-Privy-Identity-Token": identityToken,
-          "Content-Type": "application/json",
-        },
+        headers,
         body: JSON.stringify({ walletAddress: connectedWallet.address }),
       });
       const payload = await response.json().catch(() => ({}));
@@ -749,7 +746,7 @@ function App() {
   const markNotificationRead = async (notification) => {
     if (notification.readAt) return;
     try {
-      const headers = await getPrivyApiHeaders(getAccessToken, true);
+      const headers = await getPrivyApiHeaders(getAccessToken, identityToken, true);
       const response = await fetch("/api/notifications", {
         method: "POST",
         headers,
@@ -766,7 +763,7 @@ function App() {
 
   const markAllNotificationsRead = async () => {
     try {
-      const headers = await getPrivyApiHeaders(getAccessToken, true);
+      const headers = await getPrivyApiHeaders(getAccessToken, identityToken, true);
       const response = await fetch("/api/notifications", {
         method: "POST",
         headers,
@@ -801,7 +798,7 @@ function App() {
     setReferralBusy(true);
     setReferralError("");
     try {
-      const headers = await getPrivyApiHeaders(getAccessToken, true);
+      const headers = await getPrivyApiHeaders(getAccessToken, identityToken, true);
       const response = await fetch("/api/referrals", {
         method: "POST",
         headers,
@@ -897,15 +894,8 @@ function App() {
       cost: parsedAmount,
     };
     setReceipt(receiptBase);
-    let accessToken;
-    let identityToken;
     try {
-      [accessToken, identityToken] = await Promise.all([getAccessToken(), getIdentityToken()]);
-      if (!accessToken || !identityToken) throw new Error("Your Privy session expired. Sign in again.");
-      const authHeaders = {
-        Authorization: `Bearer ${accessToken}`,
-        "X-Privy-Identity-Token": identityToken,
-      };
+      const authHeaders = await getPrivyApiHeaders(getAccessToken, identityToken, true);
       const requestBody = {
         phone: digits,
         network: "MTN",
@@ -1720,6 +1710,7 @@ function App() {
               authenticated={authenticated}
               wallet={connectedWallet}
               getAccessToken={getAccessToken}
+              identityToken={identityToken}
             />
             <article className="panel wallet-recent">
               <div className="section-card-heading"><div><span className="section-kicker">WALLET ACTIVITY</span><h3>Latest transactions</h3></div><button className="text-button" onClick={() => navigateToPage(navItem("activity"))}>View all <Icon name="chevron" size={14} /></button></div>
@@ -1922,7 +1913,7 @@ function App() {
                 </div>
               </aside>
               <AltanaWalletPanel verifiedAgent={payerAgent} />
-              <AgentVaultPanel authenticated={authenticated} getAccessToken={getAccessToken} />
+              <AgentVaultPanel authenticated={authenticated} getAccessToken={getAccessToken} identityToken={identityToken} />
               <article className="panel referral-card">
                 <div className="referral-heading">
                   <span className="wallet-connect-icon"><Icon name="user" size={20} /></span>
