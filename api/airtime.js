@@ -381,6 +381,7 @@ async function createOrLoadOrder(pool, userId, body, walletAddress, agent, payme
       if ((order.agent_request_id || null) !== agentRequestId) {
         throw new HttpError(409, "IDEMPOTENCY_CONFLICT", "This idempotency key is already bound to a different agent request.");
       }
+      if (order.status === "payment_required") vtpassBaseUrl();
       await client.query("COMMIT");
       return order;
     }
@@ -425,6 +426,7 @@ async function createOrLoadOrder(pool, userId, body, walletAddress, agent, payme
       await client.query("COMMIT");
       return blocked.rows[0];
     }
+    vtpassBaseUrl();
     const provisional = { amount_ngn: amount, phone };
     const challenge = paymentRequired(provisional, paymentMethod === "direct_tagged"
       ? getCeloDirectPaymentConfig()
