@@ -1,4 +1,4 @@
-import { HttpError, json, requirePrivyUser, sendHttpError } from "./_shared.js";
+import { HttpError, json, requireWalletUser, sendHttpError } from "./_shared.js";
 
 const SUPPORTED_WALLET_TOKENS = new Set(["USDC", "USDT", "USAT"]);
 
@@ -39,12 +39,12 @@ export default async function handler(req, res) {
       return json(res, 405, { error: "Use GET to check the Agent Vault demo setup." });
     }
 
-    const user = await requirePrivyUser(req);
-    const ownerId = process.env.AGENTVAULT_OWNER_PRIVY_ID;
+    const user = await requireWalletUser(req);
+    const ownerId = process.env.AGENTVAULT_OWNER_WALLET_ADDRESS?.toLowerCase();
     if (!ownerId) {
-      throw new HttpError(503, "AGENTVAULT_NOT_CONFIGURED", "Configure the Agent Vault demo owner before checking its setup.");
+      throw new HttpError(503, "AGENTVAULT_NOT_CONFIGURED", "Configure the Agent Vault demo owner wallet before checking its setup.");
     }
-    if (user.userId !== ownerId) {
+    if (user.address !== ownerId) {
       throw new HttpError(403, "AGENTVAULT_OWNER_ONLY", "Agent Vault setup is limited to the configured demo owner.");
     }
 

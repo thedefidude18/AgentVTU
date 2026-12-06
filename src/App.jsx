@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { getIdentityToken, useIdentityToken, usePrivy, useSignTransaction, useWallets } from "@privy-io/react-auth";
 import { x402Client } from "@x402/core/client";
 import { x402HTTPClient } from "@x402/core/http";
 import { ExactEvmScheme } from "@x402/evm/exact/client";
@@ -8,15 +7,16 @@ import {
   encodeErc8004RegisterTransaction,
   getErc8004AgentId,
 } from "../api/erc8004.js";
-import { broadcastSignedCeloTransaction, prepareCeloTransaction, waitForCeloTransactionReceipt } from "./celo-transaction.js";
+import { prepareCeloTransaction, waitForCeloTransactionReceipt } from "./celo-transaction.js";
 import AgentChat from "./AgentChat.jsx";
 import AgentVaultPanel from "./AgentVaultPanel.jsx";
 import AltanaWalletPanel from "./AltanaWalletPanel.jsx";
 import SelfIdBadge from "./SelfIdBadge.jsx";
 import TextileCorridorPanel from "./TextileCorridorPanel.jsx";
 import AirtimeExchangePanel from "./AirtimeExchangePanel.jsx";
-import { getPrivyApiHeaders } from "./privy-api.js";
 import { fetchCeloWalletBalances } from "./wallet-balances.js";
+import { getWalletApiHeaders } from "./wallet-api.js";
+import { useWalletAuth } from "./wallet-auth.jsx";
 
 const CAP = 5000;
 const TOKENS = ["cNGN", "USDC", "USDT"];
@@ -203,10 +203,7 @@ function NetworkMark({ item, className = "network-logo" }) {
 }
 
 function App() {
-  const { ready: privyReady, authenticated, login, logout, linkWallet, getAccessToken, user } = usePrivy();
-  const { identityToken } = useIdentityToken();
-  const { wallets, ready: walletsReady } = useWallets();
-  const { signTransaction } = useSignTransaction();
+  const { ready: authReady, authenticated, login, logout, linkWallet, wallets, walletsReady, signTransaction, user, error: walletAuthError, busy: authBusy } = useWalletAuth();
   const [activeNav, setActiveNav] = useState("overview");
   const [service, setService] = useState("airtime");
   const [mobileServiceType, setMobileServiceType] = useState("airtime");
@@ -373,40 +370,30 @@ function App() {
   }, [connectedWallet?.address, walletBalanceRefresh]);
 
   useEffect(() => {
-    if (!privyReady || !authenticated || identityToken) return undefined;
-    let cancelled = false;
-    getIdentityToken()
-      .then((token) => {
-        if (!token) throw new Error("Privy did not provide an identity token. Sign out and sign in again.");
-      })
-      .catch((error) => {
-        if (cancelled) return;
-        setVerifiedAgents([]);
-        setSelfAvailable(false);
-        setAccountIssue(error?.message || "Could not load the Privy identity token.");
-        setAccountLoading(false);
-      });
-    return () => { cancelled = true; };
-  }, [privyReady, authenticated, identityToken]);
+    if (walletAuthError) {
+      setAccountIssue(walletAuthError);
+      notify(walletAuthError, "error");
+    }
+  }, [walletAuthError]);
 
   useEffect(() => {
-    if (!privyReady || !authenticated || !walletsReady) {
+    if (!authReady || !authenticated || !walletsReady) {
       setVerifiedAgents([]);
+      setAgentRegistrations([]);
+      setSpent(0);
+      setTransactions([]);
+      setAccountIssue("");
+      setSelfAvailable(true);
       setAgentRequests([]);
       setAccountLoading(false);
-      return;
-    }
-    if (!identityToken) {
-      setAccountLoading(true);
       return;
     }
     let cancelled = false;
     setAccountLoading(true);
     (async () => {
       try {
-        const headers = await getPrivyApiHeaders(getAccessToken, identityToken);
         const response = await fetch("/api/account", {
-          headers,
+          headers: getWalletApiHeaders(),
         });
         const payload = await response.json().catch(() => ({}));
         if (!response.ok) throw new Error(payload.error || "Could not load linked account details.");
@@ -440,10 +427,10 @@ function App() {
       }
     })();
     return () => { cancelled = true; };
-  }, [privyReady, authenticated, walletsReady, identityToken, accountRefreshKey, getAccessToken]);
+  }, [authReady, authenticated, walletsReady, accountRefreshKey]);
 
   useEffect(() => {
-    if (!privyReady || !authenticated || !identityToken || !connectedWallet || !payerAgent) {
+    if (!authReady || !authenticated || !connectedWallet || !payerAgent) {
       setAgentRequests([]);
       setAgentRequestsError("");
       setAgentRequestsLoading(false);
@@ -453,7 +440,7 @@ function App() {
     setAgentRequestsLoading(true);
     (async () => {
       try {
-        const headers = await getPrivyApiHeaders(getAccessToken, identityToken);
+        const headers = getWalletApiHeaders();
         const query = new URLSearchParams({
           inbox: "1",
           walletAddress: connectedWallet.address,
@@ -473,14 +460,14 @@ function App() {
       }
     })();
     return () => { cancelled = true; };
-  }, [privyReady, authenticated, identityToken, connectedWallet?.address, payerAgent?.agentId, getAccessToken]);
+  }, [authReady, authenticated, connectedWallet?.address, payerAgent?.agentId]);
 
   const acceptAgentRequest = async (request) => {
     if (!connectedWallet || !payerAgent || agentRequestBusy) return;
     setAgentRequestBusy(request.id);
     setAgentRequestsError("");
     try {
-      const headers = await getPrivyApiHeaders(getAccessToken, identityToken, true);
+      const headers = getWalletApiHeaders(true);
       const query = new URLSearchParams({ action: "accept", requestId: request.id });
       const response = await fetch(`/api/agent-requests?${query}`, {
         method: "POST",
@@ -511,7 +498,7 @@ function App() {
   }, []);
 
   useEffect(() => {
-    if (!privyReady || !authenticated || !identityToken) {
+    if (!authReady || !authenticated) {
       setNotificationFeed([]);
       setNotificationUnreadCount(0);
       setNotificationError("");
@@ -525,7 +512,7 @@ function App() {
       if (refreshing) return;
       refreshing = true;
       try {
-        const headers = await getPrivyApiHeaders(getAccessToken, identityToken);
+        const headers = getWalletApiHeaders();
         const [notificationResponse, referralResponse] = await Promise.all([
           fetch("/api/notifications", { headers }),
           fetch("/api/referrals", { headers }),
@@ -563,16 +550,16 @@ function App() {
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [privyReady, authenticated, identityToken, getAccessToken]);
+  }, [authReady, authenticated]);
 
   useEffect(() => {
-    if (!privyReady || !authenticated || !identityToken) return undefined;
+    if (!authReady || !authenticated) return undefined;
     const pendingCode = readPreference("agentvtu.pendingReferral", "");
     if (!pendingCode) return undefined;
     let cancelled = false;
     (async () => {
       try {
-        const headers = await getPrivyApiHeaders(getAccessToken, identityToken, true);
+        const headers = getWalletApiHeaders(true);
         const response = await fetch("/api/referrals", {
           method: "POST",
           headers,
@@ -595,11 +582,11 @@ function App() {
       }
     })();
     return () => { cancelled = true; };
-  }, [privyReady, authenticated, identityToken, getAccessToken]);
+  }, [authReady, authenticated]);
 
   const refreshAgentRegistration = async (registrationId) => {
     if (!registrationId) return null;
-    const headers = await getPrivyApiHeaders(getAccessToken, identityToken, true);
+    const headers = getWalletApiHeaders(true);
     const response = await fetch("/api/agent-registration", {
       method: "POST",
       headers,
@@ -622,7 +609,7 @@ function App() {
     }
     setRegistrationBusy(true);
     try {
-      const headers = await getPrivyApiHeaders(getAccessToken, identityToken, true);
+      const headers = getWalletApiHeaders(true);
       const response = await fetch("/api/agent-registration", {
         method: "POST",
         headers,
@@ -672,17 +659,14 @@ function App() {
         data: registration.data,
       };
       const rpcParameters = await prepareCeloTransaction(transaction);
-      const { signature } = await signTransaction({
+      const hash = await signTransaction({
         ...transaction,
         chainId: 42220,
         gasLimit: BigInt(rpcParameters.gas),
         gasPrice: BigInt(rpcParameters.gasPrice),
         nonce: BigInt(rpcParameters.nonce),
         value: 0n,
-      }, {
-        address: connectedWallet.address,
       });
-      const hash = await broadcastSignedCeloTransaction(signature);
       setErc8004Receipt({ hash, status: "pending", agentId: null });
       let receipt;
       try {
@@ -742,7 +726,7 @@ function App() {
       return;
     }
     if (!connectedWallet) {
-      linkWallet({ walletChainType: "ethereum-only" });
+      linkWallet();
       return;
     }
     navigateToPage(navItem("profile"));
@@ -751,12 +735,12 @@ function App() {
     ? `${window.location.origin}/?ref=${encodeURIComponent(referralSummary.code)}`
     : "";
   const handleWalletAction = () => {
-    if (connectedWallet) {
-      navigateToPage(navItem("overview"));
-    } else if (!authenticated) {
+    if (!authenticated) {
       login();
+    } else if (connectedWallet) {
+      navigateToPage(navItem("overview"));
     } else {
-      linkWallet({ walletChainType: "ethereum-only" });
+      linkWallet();
     }
   };
 
@@ -789,7 +773,7 @@ function App() {
   const markNotificationRead = async (notification) => {
     if (notification.readAt) return;
     try {
-      const headers = await getPrivyApiHeaders(getAccessToken, identityToken, true);
+      const headers = getWalletApiHeaders(true);
       const response = await fetch("/api/notifications", {
         method: "POST",
         headers,
@@ -806,7 +790,7 @@ function App() {
 
   const markAllNotificationsRead = async () => {
     try {
-      const headers = await getPrivyApiHeaders(getAccessToken, identityToken, true);
+      const headers = getWalletApiHeaders(true);
       const response = await fetch("/api/notifications", {
         method: "POST",
         headers,
@@ -841,7 +825,7 @@ function App() {
     setReferralBusy(true);
     setReferralError("");
     try {
-      const headers = await getPrivyApiHeaders(getAccessToken, identityToken, true);
+      const headers = getWalletApiHeaders(true);
       const response = await fetch("/api/referrals", {
         method: "POST",
         headers,
@@ -899,14 +883,14 @@ function App() {
       setFormError("USDT and USDC need the live Textile FX quote and swap route. This route is not configured yet; no payment was attempted.");
       return;
     }
-    if (!privyReady || !authenticated) {
-      setFormError("Sign in with Privy and connect a wallet before ordering.");
+    if (!authReady || !authenticated) {
+      setFormError("Connect your wallet and sign in before ordering.");
       login();
       return;
     }
     if (!connectedWallet) {
-      setFormError("Connect or link an Ethereum wallet to this Privy account.");
-      linkWallet({ walletChainType: "ethereum-only" });
+      setFormError("Connect a wallet and sign in before ordering.");
+      linkWallet();
       return;
     }
     setFormError("");
@@ -938,7 +922,7 @@ function App() {
     };
     setReceipt(receiptBase);
     try {
-      const authHeaders = await getPrivyApiHeaders(getAccessToken, identityToken, true);
+      const authHeaders = getWalletApiHeaders(true);
       const requestBody = {
         phone: digits,
         network: "MTN",
@@ -976,7 +960,7 @@ function App() {
       }
       if (initial.status === 402) {
         const logs = [
-          { title: "Self Agent ID verification", detail: `Verified Self Agent #${result.accepts?.[0]?.extra?.agentId || "linked"} for the connected Privy wallet.`, status: "VERIFIED", tone: "success" },
+          { title: "Self Agent ID verification", detail: `Verified Self Agent #${result.accepts?.[0]?.extra?.agentId || "linked"} for the connected wallet.`, status: "VERIFIED", tone: "success" },
           { title: "Daily spend-cap check", detail: "Order reserved within the server-enforced ₦5,000 daily limit.", status: "CLEAR", tone: "success" },
           { title: "HTTP 402 payment required", detail: `${result.accepts?.[0]?.amount || parsedAmount} atomic cNGN on Celo. The server issued this quote.`, status: "402", tone: "warning" },
         ];
@@ -995,7 +979,7 @@ function App() {
         const paymentRequired = httpClient.getPaymentRequiredResponse((name) => initial.headers.get(name), result);
         const paymentPayload = await httpClient.createPaymentPayload(paymentRequired);
         const paymentHeader = httpClient.encodePaymentSignatureHeader(paymentPayload);
-        logs.push({ title: "Payment signing", detail: "The connected Privy wallet signed the x402 authorization.", status: "SIGNED", tone: "success" });
+        logs.push({ title: "Payment signing", detail: "The connected WalletConnect wallet signed the x402 authorization.", status: "SIGNED", tone: "success" });
         setReceipt((current) => current ? { ...current, logs: [...logs] } : current);
         const paid = await fetch("/api/airtime", {
           method: "POST",
@@ -1016,7 +1000,7 @@ function App() {
       const actual = result.order || null;
       if (!actual) throw new Error("The server did not return an order status.");
       const logs = [
-        { title: "Self Agent ID verification", detail: `Verified Self Agent #${actual.agentId} and linked Privy wallet.`, status: "VERIFIED", tone: "success" },
+        { title: "Self Agent ID verification", detail: `Verified Self Agent #${actual.agentId} and signed-in wallet.`, status: "VERIFIED", tone: "success" },
         { title: "Daily spend-cap check", detail: actual.status === "blocked" ? "The server blocked this order before payment." : "The order passed the server-enforced ₦5,000 daily cap.", status: actual.status === "blocked" ? "BLOCKED" : "CLEAR", tone: actual.status === "blocked" ? "blocked" : "success" },
       ];
       if (actual.agentRequestId) logs.push({
@@ -1027,7 +1011,7 @@ function App() {
       });
       if (initial.status === 402) {
         logs.push({ title: "HTTP 402 payment required", detail: "Celo returned an exact cNGN payment requirement for this order.", status: "402", tone: "warning" });
-        logs.push({ title: "Payment signing", detail: "The connected Privy wallet signed the x402 authorization.", status: "SIGNED", tone: "success" });
+        logs.push({ title: "Payment signing", detail: "The connected WalletConnect wallet signed the x402 authorization.", status: "SIGNED", tone: "success" });
         logs.push({ title: "Retry with payment header", detail: "The paid request was retried with the x402 signature header.", status: "RETRIED", tone: "success" });
       }
       if (actual.settlementHash) logs.push({
@@ -1266,8 +1250,8 @@ function App() {
                 </section>
               )}
             </div>
-            <button className="login-button" onClick={handleWalletAction} disabled={!privyReady}>
-              {!privyReady ? "Loading…" : connectedWallet ? "Dashboard" : "Connect wallet"}
+            <button className="login-button" onClick={handleWalletAction} disabled={!authReady || authBusy}>
+              {!authReady ? "Loading…" : authBusy ? "Connecting…" : authenticated ? "Dashboard" : connectedWallet ? "Sign in" : "Connect wallet"}
             </button>
             <button className="avatar top-avatar avatar-self-wrap" aria-label={payerAgent ? "Open verified profile" : "Open profile; Self ID verification required"} onClick={() => navigateToPage(navItem("profile"))}>
               {displayInitial}<SelfIdBadge verified={Boolean(payerAgent)} size="avatar" />
@@ -1403,7 +1387,7 @@ function App() {
             <article className="metric-card balance-metric">
               <div className="metric-top"><span className="metric-icon green"><Icon name="wallet" size={19} /></span><span className="metric-caption">CELO BALANCE</span><button className="eye-button" onClick={() => setHideBalance((value) => !value)} aria-label={hideBalance ? "Show balance" : "Hide balance"}>{hideBalance ? "Show" : "Hide"}</button></div>
               <div className="metric-value wallet-total-value">{walletValueText}</div>
-              <div className="metric-foot"><span className="foot-dot green-dot" />{connectedWallet ? connectedWallet.address.slice(0, 6) + "…" + connectedWallet.address.slice(-4) : "Sign in to connect your Privy wallet"}</div>
+              <div className="metric-foot"><span className="foot-dot green-dot" />{connectedWallet ? connectedWallet.address.slice(0, 6) + "…" + connectedWallet.address.slice(-4) : "Connect your WalletConnect wallet"}</div>
             </article>
             <article className="metric-card">
               <div className="metric-top"><span className="metric-icon violet"><Icon name="activity" size={19} /></span><span className="metric-caption">SPENT TODAY</span><span className="metric-chip">DAILY CAP</span></div>
@@ -1601,13 +1585,13 @@ function App() {
               <button className="primary-button purchase-button" onClick={buyCurrentOrder} disabled={busy}>
                 {busy ? <><span className="button-spinner" /> Agent processing order</> : payerAgent ? <>Review &amp; run purchase <Icon name="arrow" size={17} /></> : <>Verify Self ID to buy <Icon name="arrow" size={17} /></>}
               </button>
-              <div className="demo-note"><Icon name="shield" size={14} /><span>Every order requires a Privy wallet signature. Airtime success appears only after VTpass confirms delivery.</span></div>
+              <div className="demo-note"><Icon name="shield" size={14} /><span>Every order requires your wallet signature. Airtime success appears only after VTpass confirms delivery.</span></div>
             </article>
 
             <div className="right-stack">
               <button className="wallet-glance panel" onClick={() => navigateToPage(navItem("wallet"))}>
                 <span className="wallet-glance-icon"><Icon name="wallet" size={18} /></span>
-                <span className="wallet-glance-copy"><small>PRIVY WALLET</small><strong>{walletValueText}</strong><span>{connectedWallet ? connectedWallet.address.slice(0, 6) + "…" + connectedWallet.address.slice(-4) : "Connect to view wallet"}</span></span>
+                <span className="wallet-glance-copy"><small>CONNECTED WALLET</small><strong>{walletValueText}</strong><span>{connectedWallet ? connectedWallet.address.slice(0, 6) + "…" + connectedWallet.address.slice(-4) : "Connect to view wallet"}</span></span>
                 <Icon name="chevron" size={17} />
               </button>
 
@@ -1622,8 +1606,6 @@ function App() {
           <AgentChat
             authenticated={authenticated}
             onLogin={login}
-            getAccessToken={getAccessToken}
-            identityToken={identityToken}
             context={chatContext}
             onPurchase={purchaseFromChat}
             busy={busy}
@@ -1706,21 +1688,19 @@ function App() {
               <aside className="panel wallet-connect-card">
                 <span className="wallet-connect-icon"><Icon name="shield" size={20} /></span>
                 <span className="section-kicker">WALLET CONNECTION</span>
-                <h3>{authenticated ? "Privy wallet" : "Connect your wallet"}</h3>
+                <h3>{authenticated ? "WalletConnect" : "Connect your wallet"}</h3>
                 <p>{connectedWallet ? connectedWallet.address : "Sign in and link an Ethereum wallet to verify Self Agent ID and sign payments."}</p>
                 <div className="connection-line"><SelfIdBadge verified={Boolean(payerAgent)} size="small" /><span>{connectedWallet ? "Connected · Celo mainnet" : "Not connected"}</span><small>{accountLoading ? "CHECKING" : payerAgent ? "SELF VERIFIED" : selfAvailable ? "SELF ID REQUIRED" : "SELF UNAVAILABLE"}</small></div>
                 <button className="outline-button" onClick={() => {
                   if (!authenticated) login();
-                  else if (!connectedWallet) linkWallet({ walletChainType: "ethereum-only" });
+                  else if (!connectedWallet) linkWallet();
                   else logout();
-                }}>{connectedWallet ? "Disconnect wallet" : authenticated ? "Link wallet" : "Sign in with Privy"} <Icon name="arrow" size={14} /></button>
+                }}>{authenticated ? "Disconnect wallet" : connectedWallet ? "Sign in" : "Connect & sign in"} <Icon name="arrow" size={14} /></button>
               </aside>
             </div>
             <TextileCorridorPanel
               authenticated={authenticated}
               wallet={connectedWallet}
-              getAccessToken={getAccessToken}
-              identityToken={identityToken}
             />
             <article className="panel wallet-recent">
               <div className="section-card-heading"><div><span className="section-kicker">WALLET ACTIVITY</span><h3>Latest transactions</h3></div><button className="text-button" onClick={() => navigateToPage(navItem("activity"))}>View all <Icon name="chevron" size={14} /></button></div>
@@ -1792,7 +1772,7 @@ function App() {
                   <div><strong>Incoming agent requests</strong><span>Review before paying another verified agent</span></div>
                   <span>{agentRequests.length.toString().padStart(2, "0")}</span>
                 </div>
-                {!privyReady || !authenticated ? (
+                {!authReady || !authenticated ? (
                   <div className="agent-request-empty">Sign in and verify a Self Agent ID to review requests.</div>
                 ) : !connectedWallet || !payerAgent ? (
                   <div className="agent-request-empty">Connect a wallet with a current Self Agent ID to receive requests.</div>
@@ -1863,7 +1843,7 @@ function App() {
               <article className="panel profile-card">
                 <div className="profile-identity">
                   <div className="profile-avatar-wrap"><div className="profile-avatar">{displayInitial}</div><SelfIdBadge verified={Boolean(payerAgent)} size="avatar" /></div>
-                  <div><span className="section-kicker">PRIVY PROFILE</span><h3>{profileName}</h3><p>{user?.id || "Sign in to load your account"}</p></div>
+                  <div><span className="section-kicker">WALLET PROFILE</span><h3>{profileName}</h3><p>{user?.walletAddress || "Connect a wallet to load your account"}</p></div>
                   <span className={"self-id-profile-status" + (payerAgent ? " verified" : " required")}>{payerAgent ? "SELF ID VERIFIED" : "SELF ID REQUIRED"}</span>
                 </div>
                 <div className="profile-edit-row">
@@ -1871,7 +1851,7 @@ function App() {
                   <div><input id="profile-name" maxLength={40} value={profileDraft} onChange={(event) => setProfileDraft(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") saveProfile(); }} /><button className="lime-button" onClick={saveProfile}>Save changes</button></div>
                 </div>
                 <div className="profile-meta-grid">
-                  <div><span>ACCOUNT TYPE</span><strong>Privy account</strong></div>
+                  <div><span>ACCOUNT TYPE</span><strong>Wallet account</strong></div>
                   <div><span>NETWORK</span><strong>Celo mainnet</strong></div>
                   <div><span>WALLET STATUS</span><strong>{connectedWallet ? "Connected" : "Not connected"}</strong></div>
                 </div>
@@ -1881,7 +1861,7 @@ function App() {
                 <span className="wallet-connect-icon"><Icon name="shield" size={20} /></span>
                 <div className="section-kicker">ACCOUNT SECURITY</div>
                 <h3>{connectedWallet ? "Wallet security" : "Connect wallet"}</h3>
-                <p>{accountIssue || (connectedWallet ? "Privy identity is verified on the server. Payment signatures remain in your wallet." : "Connect a wallet to verify your Self Agent ID and sign x402 payments.")}</p>
+                <p>{accountIssue || (connectedWallet ? "Wallet signature verified for this session. Payment signatures remain in your wallet." : "Connect a wallet to verify your Self Agent ID and sign x402 payments.")}</p>
                 <div className="security-status"><SelfIdBadge verified={Boolean(payerAgent)} size="small" /> {accountLoading ? "Checking current Self proof" : payerAgent ? `Self Agent #${payerAgent.agentId} verified` : selfAvailable ? "Verified Self Agent ID required" : "Self Agent ID service unavailable"}</div>
                 {agentRegistrations[0] && (
                   <div className="agent-registration-status">
@@ -1924,7 +1904,7 @@ function App() {
                 </div>
               </aside>
               <AltanaWalletPanel verifiedAgent={payerAgent} />
-              <AgentVaultPanel authenticated={authenticated} getAccessToken={getAccessToken} identityToken={identityToken} />
+              <AgentVaultPanel authenticated={authenticated} />
               <article className="panel referral-card">
                 <div className="referral-heading">
                   <span className="wallet-connect-icon"><Icon name="user" size={20} /></span>
@@ -2013,7 +1993,7 @@ function App() {
             </div>
             <div className="mobile-airtime-review-wallet">
               <span className="mobile-airtime-method-icon"><TokenMark token={asset} small /></span>
-              <span><strong>Privy wallet</strong><small>{connectedWallet ? connectedWallet.address.slice(0, 7) + "…" + connectedWallet.address.slice(-5) : "Connect a wallet to continue"}</small></span>
+              <span><strong>WalletConnect wallet</strong><small>{connectedWallet ? connectedWallet.address.slice(0, 7) + "…" + connectedWallet.address.slice(-5) : "Connect a wallet to continue"}</small></span>
               <span className={connectedWallet ? "mobile-airtime-connected" : "mobile-airtime-disconnected"}>{connectedWallet ? "Connected" : "Required"}</span>
             </div>
             <div className={"mobile-airtime-self-status" + (payerAgent ? " verified" : " required")}>

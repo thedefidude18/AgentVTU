@@ -16,7 +16,7 @@ test("rejects malformed or incomplete referral codes", () => {
   }
 });
 
-test("referral API does not expose account codes without Privy authentication", async () => {
+test("referral API does not expose account codes without a wallet session", async () => {
   const response = {
     headers: {},
     setHeader(name, value) { this.headers[name] = value; },

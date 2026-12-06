@@ -10,15 +10,15 @@
     "preview": "vite preview",
     "test": "node --test --test-concurrency=1 api/*.test.js",
     "db:migrate": "node scripts/apply-migrations.js",
+    "altana:provision-private-key": "node scripts/altana-private-key-wallet.js",
     "verify:attribution": "node scripts/verify-celo-attribution.js"
   },
   "dependencies": {
     "@altananetwork/sdk": "^1.2.0",
     "@celo/attribution-tags": "^0.7.0",
-    "@privy-io/node": "^0.43.0",
-    "@privy-io/react-auth": "^3.52.2",
     "@selfxyz/agent-sdk": "^0.3.1",
     "@stripe/stripe-js": "^1.54.2",
+    "@walletconnect/ethereum-provider": "^2.26.1",
     "@x402/core": "^2.33.0",
     "@x402/evm": "^2.33.0",
     "pg": "^8.23.1",

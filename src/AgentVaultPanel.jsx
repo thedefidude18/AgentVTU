@@ -1,11 +1,11 @@
 import { useState } from "react";
-import { getPrivyApiHeaders } from "./privy-api.js";
+import { getWalletApiHeaders } from "./wallet-api.js";
 
 function errorText(error) {
   return error instanceof Error ? error.message : String(error);
 }
 
-export default function AgentVaultPanel({ authenticated, getAccessToken, identityToken }) {
+export default function AgentVaultPanel({ authenticated }) {
   const [status, setStatus] = useState(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -14,7 +14,7 @@ export default function AgentVaultPanel({ authenticated, getAccessToken, identit
     setBusy(true);
     setError("");
     try {
-      const headers = await getPrivyApiHeaders(getAccessToken, identityToken);
+      const headers = getWalletApiHeaders();
       const response = await fetch("/api/agent-vault", { headers });
       const result = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(result.error || "Could not check the Agent Vault setup.");
@@ -35,14 +35,14 @@ export default function AgentVaultPanel({ authenticated, getAccessToken, identit
         <div>
           <span className="section-kicker">AGENT VAULT · ASANA RECHARGE QUEUE</span>
           <h3>Let your agent work without seeing your login</h3>
-          <p>Asana credentials and spending rules stay in Agent Vault. This demo account is restricted to its configured Privy owner.</p>
+          <p>Asana credentials and spending rules stay in Agent Vault. This demo account is restricted to its configured owner wallet.</p>
         </div>
         <a href="https://app.agentvault.io/dashboard" target="_blank" rel="noreferrer">Open Agent Vault</a>
       </div>
 
       <div className="agent-vault-explainer">
         <p>In Agent Vault, save an Asana login and give the demo agent access. Create an Agent Card with spending limits, set up the Agent Wallet, and enable wallet access on that card.</p>
-        <p>The Agent Vault wallet is separate from Privy and Altana. It pays Buy x402 services in supported stablecoins; it does not pay AgentVTU's current cNGN airtime quote.</p>
+        <p>The Agent Vault wallet is separate from your connected wallet and Altana. It pays Buy x402 services in supported stablecoins; it does not pay AgentVTU's current cNGN airtime quote.</p>
       </div>
 
       {status && (

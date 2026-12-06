@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import SelfIdBadge from "./SelfIdBadge.jsx";
-import { getPrivyApiHeaders } from "./privy-api.js";
+import { getWalletApiHeaders } from "./wallet-api.js";
 
 const QUICK_PROMPTS = [
   "Help me buy MTN airtime",
@@ -30,8 +30,6 @@ function ChatIcon({ name, size = 17 }) {
 export default function AgentChat({
   authenticated,
   onLogin,
-  getAccessToken,
-  identityToken,
   context,
   onPurchase,
   busy,
@@ -96,7 +94,7 @@ export default function AgentChat({
     setChatBusy(true);
 
     try {
-      const headers = await getPrivyApiHeaders(getAccessToken, identityToken, true);
+      const headers = getWalletApiHeaders(true);
       const response = await fetch("/api/chat", {
         method: "POST",
         headers,

@@ -1,6 +1,6 @@
 import { fromDataSuffix } from "@celo/attribution-tags";
 import { getCeloAttributionSuffix } from "./celo-attribution.js";
-import { HttpError, json, readJson, requirePrivyUser, sendHttpError } from "./_shared.js";
+import { HttpError, json, readJson, requireWalletUser, sendHttpError } from "./_shared.js";
 
 const TEXTILE_API = "https://api.textilecredit.com/v2";
 const CELO_CHAIN_ID = 42220;
@@ -33,7 +33,7 @@ function getTextileConfig() {
 function normalizeTaker(user, value) {
   const taker = String(value || "").toLowerCase();
   if (!ADDRESS_PATTERN.test(taker) || !user.walletAddresses.includes(taker)) {
-    throw new HttpError(403, "TAKER_WALLET_NOT_LINKED", "Use an Ethereum wallet linked to your signed-in Privy account.");
+    throw new HttpError(403, "TAKER_WALLET_NOT_LINKED", "Use the wallet that signed in to AgentVTU.");
   }
   return taker;
 }
@@ -185,7 +185,7 @@ export default async function handler(req, res) {
       res.setHeader("Allow", "POST");
       return json(res, 405, { error: "Use POST to request or manage a Textile FX conversion." });
     }
-    const user = await requirePrivyUser(req);
+    const user = await requireWalletUser(req);
     const body = await readJson(req);
     const action = String(body.action || "");
     const taker = normalizeTaker(user, body.taker);

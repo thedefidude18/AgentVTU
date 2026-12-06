@@ -6,6 +6,9 @@ import agentRequestsHandler from "./api/agent-requests.js";
 import agentRegistrationHandler from "./api/agent-registration.js";
 import notificationsHandler from "./api/notifications.js";
 import referralsHandler from "./api/referrals.js";
+import authHandler from "./api/auth.js";
+import agentVaultHandler from "./api/agent-vault.js";
+import textileCorridorHandler from "./api/textile-corridor.js";
 
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), "");
@@ -20,6 +23,9 @@ export default defineConfig(({ mode }) => {
         server.middlewares.use("/api/chat", (req, res, next) => {
           chatHandler(req, res).catch(next);
         });
+        server.middlewares.use("/api/auth", (req, res, next) => {
+          authHandler(req, res).catch(next);
+        });
         server.middlewares.use("/api/airtime", (req, res, next) => {
           airtimeHandler(req, res).catch(next);
         });
@@ -31,6 +37,12 @@ export default defineConfig(({ mode }) => {
         });
         server.middlewares.use("/api/referrals", (req, res, next) => {
           referralsHandler(req, res).catch(next);
+        });
+        server.middlewares.use("/api/agent-vault", (req, res, next) => {
+          agentVaultHandler(req, res).catch(next);
+        });
+        server.middlewares.use("/api/textile-corridor", (req, res, next) => {
+          textileCorridorHandler(req, res).catch(next);
         });
         server.middlewares.use("/api/agent-registration", (req, res, next) => {
           agentRegistrationHandler(req, res).catch(next);

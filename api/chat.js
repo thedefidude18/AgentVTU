@@ -1,4 +1,4 @@
-import { requirePrivyUser } from "./_shared.js";
+import { requireWalletUser } from "./_shared.js";
 
 const DEFAULT_MODEL = "openrouter/free";
 const MAX_BODY_BYTES = 24_000;
@@ -35,7 +35,7 @@ const SYSTEM_INSTRUCTION = [
   "The snapshot may be stale. Do not claim current funds, a successful Self check, spend-cap approval, payment, settlement, or airtime delivery based only on it. Checkout revalidates the account and wallet, issues the exact server quote, and requires the owner to sign.",
   "The real checkout currently supports MTN airtime paid with cNGN on Celo. Do not say USDC, USDT, other networks, or other services can be purchased through chat.",
   "The server enforces a ₦5,000 Africa/Lagos daily spend cap atomically. Do not claim that the cap passed until the order API returns that result.",
-  "The app submits real Privy-signed x402 payments on Celo and asks VTpass to fulfil MTN airtime when its server credentials and database are configured. Never fabricate payment hashes, provider references, identity checks, settlement, or delivery.",
+  "The app submits real user-wallet-signed x402 payments on Celo and asks VTpass to fulfil MTN airtime when its server credentials and database are configured. Never fabricate payment hashes, provider references, identity checks, settlement, or delivery.",
   "Never say a purchase, payment, verification, settlement, or delivery succeeded unless the app returns a confirmed state. A user must explicitly confirm a prepared order in the app or clearly confirm it in chat.",
   "When the user asks to buy airtime, call agentvtu_action with action purchase and extract network, phone, amount in NGN, and payment asset. Use an empty phone, empty network, and amount 0 when the user omitted those details. Default the payment asset to cNGN only if the user did not specify one.",
   "If a requested network is not MTN, use action unsupported_network and explain that this sprint only supports MTN in chat.",
@@ -205,7 +205,7 @@ function actionFallback(action) {
   return "";
 }
 
-export function createChatHandler({ authenticate = requirePrivyUser } = {}) {
+export function createChatHandler({ authenticate = requireWalletUser } = {}) {
   return async function handler(req, res) {
     const model = getModel();
     if (req.method === "GET") {
@@ -224,7 +224,7 @@ export function createChatHandler({ authenticate = requirePrivyUser } = {}) {
       await authenticate(req);
     } catch (error) {
       return json(res, Number(error?.status) || 401, {
-        error: error?.message || "Sign in with Privy to use AgentVTU chat.",
+        error: error?.message || "Connect your wallet and sign in to use AgentVTU chat.",
         code: error?.code || "AUTH_REQUIRED",
       });
     }

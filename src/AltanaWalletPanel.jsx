@@ -140,7 +140,7 @@ export default function AltanaWalletPanel({ verifiedAgent }) {
     }
     if (!/^(1|24|168)$/.test(expiryHours)) throw new Error("Choose a supported session expiry.");
     if (!verifiedAgent?.isVerified || !verifiedAgent?.isProofFresh || !verifiedAgent?.hasHumanProof) {
-      throw new Error("Verify a current Self Agent ID for the Privy wallet before granting Altana permissions.");
+      throw new Error("Verify a current Self Agent ID for the connected wallet before granting Altana permissions.");
     }
     const sessionSigner = createSelfAgentSessionSigner(agentPublicKey, verifiedAgent.agentAddress);
     const spendLimit = parseUnits(String(MAX_DAILY_NGN), CNGN_DECIMALS);
@@ -347,7 +347,7 @@ export default function AltanaWalletPanel({ verifiedAgent }) {
               <button type="button" className="lime-button" disabled={Boolean(busy) || !grantAcknowledged || !agentPublicKey.trim() || !verifiedAgent?.agentAddress} onClick={grantSession}>
                 {busy === "grant" ? "Granting session…" : "Grant agent session"}
               </button>
-              {!verifiedAgent?.agentAddress && <small className="altana-policy-note">A current Self-verified agent on the connected Privy wallet is required to bind this session.</small>}
+              {!verifiedAgent?.agentAddress && <small className="altana-policy-note">A current Self-verified agent on the connected wallet is required to bind this session.</small>}
             </div>
           )}
 
@@ -361,7 +361,7 @@ export default function AltanaWalletPanel({ verifiedAgent }) {
 
       {error && <p className="altana-error" role="alert">{error}</p>}
       {notice && <p className="altana-notice" role="status">{notice}</p>}
-      <p className="altana-checkout-note">The external checkout path now accepts this Altana session when it is granted to the current Self Agent key. The manual browser checkout still uses Privy; a real Altana grant, payment, and VTpass delivery have not yet been tested.</p>
+      <p className="altana-checkout-note">The external checkout path accepts this Altana session when it is granted to the current Self Agent key. The manual browser checkout uses your connected wallet; a real Altana grant, payment, and VTpass delivery have not yet been tested.</p>
     </article>
   );
 }

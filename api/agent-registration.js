@@ -6,7 +6,7 @@ import {
   json,
   readJson,
   requireLinkedWallet,
-  requirePrivyUser,
+  requireWalletUser,
   sendHttpError,
 } from "./_shared.js";
 
@@ -65,7 +65,7 @@ async function pollStatus(session) {
 }
 
 async function initRegistration(req, res, pool, providedBody) {
-  const user = await requirePrivyUser(req);
+  const user = await requireWalletUser(req);
   const body = providedBody || await readJson(req);
   const walletAddress = requireLinkedWallet(user, body.walletAddress);
   sessionEncryptionKey();
@@ -101,7 +101,7 @@ function publicRegistration(row) {
 }
 
 async function statusRegistration(req, res, pool, providedBody) {
-  const user = await requirePrivyUser(req);
+  const user = await requireWalletUser(req);
   const body = req.method === "GET" ? req.query || {} : (providedBody || {});
   const id = String(body.id || body.registrationId || "");
   if (!/^[0-9a-f-]{36}$/i.test(id)) throw new HttpError(400, "REGISTRATION_ID_REQUIRED", "Provide a registration session ID.");

@@ -23,6 +23,7 @@ test("Altana refuses transactions without a safely taggable call", () => {
 
 test("Altana wallet provisioning and session revocation fail closed with app attribution enabled", async () => {
   const client = createClient({ chains: [CELO], appCode: code });
+  assert.throws(() => client.createWallet({}), /provisioning cannot carry/);
   assert.throws(() => client.createPasskeyWallet({ name: "test" }), /provisioning cannot carry/);
   await assert.rejects(client.revokeSession({}), /key-removal|revocation cannot carry|nothing was sent/i);
 });

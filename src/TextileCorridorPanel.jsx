@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { decodeEventLog, decodeFunctionResult, encodeFunctionData, erc20Abi, formatUnits, isAddress, parseUnits } from "viem";
 import { appendCeloAttribution } from "./celo-attribution.js";
-import { getPrivyApiHeaders } from "./privy-api.js";
+import { getWalletApiHeaders } from "./wallet-api.js";
 
 const CELO_CHAIN_ID = 42220;
 const CELO_USDT = "0x48065fbbe25f71c9282ddf5e1cd6d6a887483d5e";
@@ -50,7 +50,7 @@ function hasExpectedTransfer(receipt, sender, recipient, amount) {
   }) === true;
 }
 
-export default function TextileCorridorPanel({ authenticated, wallet, getAccessToken, identityToken }) {
+export default function TextileCorridorPanel({ authenticated, wallet }) {
   const [sellAmount, setSellAmount] = useState("5");
   const [recipientName, setRecipientName] = useState("");
   const [recipientAddress, setRecipientAddress] = useState("");
@@ -63,7 +63,7 @@ export default function TextileCorridorPanel({ authenticated, wallet, getAccessT
   const [notice, setNotice] = useState("");
 
   const requestApi = async (body) => {
-    const headers = await getPrivyApiHeaders(getAccessToken, identityToken, true);
+    const headers = getWalletApiHeaders(true);
     const response = await fetch("/api/textile-corridor", {
       method: "POST",
       headers,
@@ -75,7 +75,7 @@ export default function TextileCorridorPanel({ authenticated, wallet, getAccessT
   };
 
   const validForm = () => {
-    if (!wallet?.address || !authenticated) throw new Error("Sign in and connect your Privy wallet first.");
+    if (!wallet?.address || !authenticated) throw new Error("Connect and sign in with your WalletConnect wallet first.");
     if (!recipientName.trim()) throw new Error("Enter the name of the independent recipient.");
     if (!isAddress(recipientAddress)) throw new Error("Enter a valid Celo recipient wallet address.");
     if (recipientAddress.toLowerCase() === wallet.address.toLowerCase()) {
@@ -305,13 +305,13 @@ export default function TextileCorridorPanel({ authenticated, wallet, getAccessT
         <div>
           <span className="section-kicker">TEXTILE FX · CELO MAINNET</span>
           <h3>Convert USDT and pay a recipient in cNGN</h3>
-          <p>Request a firm Textile quote, inspect it, and approve each onchain step with your connected Privy wallet.</p>
+          <p>Request a firm Textile quote, inspect it, and approve each onchain step with your connected wallet.</p>
         </div>
         <span className="textile-network-tag">USDT → cNGN</span>
       </div>
 
       <p className="textile-wallet-note">
-        This uses the connected Privy wallet, not Altana. The agent wallet and Self session keys are never used. The Celo swap is Textile-tagged; USDT approvals and the final cNGN transfer carry the configured Celo attribution tag.
+        This uses your connected WalletConnect wallet, not Altana. The agent wallet and Self session keys are never used. The Celo swap is Textile-tagged; USDT approvals and the final cNGN transfer carry the configured Celo attribution tag.
       </p>
 
       <div className="textile-form">
@@ -326,7 +326,7 @@ export default function TextileCorridorPanel({ authenticated, wallet, getAccessT
         </button>
       </div>
 
-      {!authenticated && <p className="textile-message">Sign in and connect a Privy wallet to request a quote.</p>}
+      {!authenticated && <p className="textile-message">Connect and sign in with WalletConnect to request a quote.</p>}
       {quote && (
         <div className="textile-quote">
           <div className="textile-quote-title"><strong>Review firm quote</strong><span>Expires {new Date(quote.quote.expiresAt).toLocaleTimeString()}</span></div>

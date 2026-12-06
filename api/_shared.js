@@ -1,11 +1,15 @@
-import { PrivyClient } from "@privy-io/node";
 import { getAgentInfo, getAgentsForHuman } from "@selfxyz/agent-sdk";
 import pg from "pg";
+import {
+  assertWalletAuthConfigured,
+  hasWalletSessionCookie,
+  requireSameOrigin,
+  walletSessionFromRequest,
+} from "./wallet-auth.js";
 
 const { Pool } = pg;
 const MAX_BODY_BYTES = 32_000;
 let pool;
-let privy;
 
 export class HttpError extends Error {
   constructor(status, code, message) {
@@ -14,6 +18,7 @@ export class HttpError extends Error {
     this.code = code;
   }
 }
+export { hasWalletSessionCookie };
 
 export function json(res, status, payload, headers = {}) {
   res.statusCode = status;
@@ -68,41 +73,19 @@ export function getPool() {
   return pool;
 }
 
-function getPrivy() {
-  const appId = process.env.VITE_PRIVY_APP_ID;
-  const appSecret = process.env.PRIVY_APP_SECRET;
-  if (!appId || !appSecret) {
-    throw new HttpError(503, "PRIVY_NOT_CONFIGURED", "Privy sign-in is not configured on the server.");
+export async function requireWalletUser(req) {
+  if (!hasWalletSessionCookie(req)) {
+    throw new HttpError(401, "AUTH_REQUIRED", "Connect your wallet and sign in to continue.");
   }
-  if (!privy) privy = new PrivyClient({ appId, appSecret });
-  return privy;
-}
-
-export async function requirePrivyUser(req) {
-  const authorization = req.headers.authorization || "";
-  const accessToken = authorization.match(/^Bearer\s+(.+)$/i)?.[1];
-  const identityToken = req.headers["x-privy-identity-token"];
-  if (!accessToken || typeof identityToken !== "string") {
-    throw new HttpError(401, "AUTH_REQUIRED", "Sign in with Privy to continue.");
+  assertWalletAuthConfigured();
+  const user = walletSessionFromRequest(req);
+  if (!user) {
+    throw new HttpError(401, "AUTH_REQUIRED", "Connect your wallet and sign in to continue.");
   }
-
-  let accessClaims;
-  let identity;
-  try {
-    const client = getPrivy();
-    accessClaims = await client.utils().auth().verifyAccessToken(accessToken);
-    identity = await client.utils().auth().verifyIdentityToken(identityToken);
-  } catch {
-    throw new HttpError(401, "AUTH_INVALID", "Your Privy session could not be verified. Sign in again.");
+  if (req.method && req.method !== "GET" && req.method !== "HEAD") {
+    requireSameOrigin(req);
   }
-  if (!accessClaims.user_id || identity.id !== accessClaims.user_id) {
-    throw new HttpError(401, "AUTH_MISMATCH", "The Privy access and identity tokens do not match.");
-  }
-
-  const walletAddresses = [...new Set((identity.linked_accounts || [])
-    .filter((account) => account.type === "wallet" && account.chain_type === "ethereum" && /^0x[0-9a-f]{40}$/i.test(account.address || ""))
-    .map((account) => account.address.toLowerCase()))];
-  return { userId: accessClaims.user_id, walletAddresses };
+  return user;
 }
 
 export function hasCurrentSelfHumanProof(agent) {
@@ -112,7 +95,7 @@ export function hasCurrentSelfHumanProof(agent) {
 export async function getCurrentVerifiedAgents(walletAddress) {
   const wallet = String(walletAddress || "").toLowerCase();
   if (!/^0x[0-9a-f]{40}$/.test(wallet)) {
-    throw new HttpError(400, "WALLET_REQUIRED", "Connect an Ethereum wallet linked to this Privy account.");
+    throw new HttpError(400, "WALLET_REQUIRED", "Connect a valid EVM wallet.");
   }
   let agentList;
   try {
@@ -155,13 +138,13 @@ export async function requireVerifiedAgent(userId, walletAddress, expectedAgentI
   const verifiedAgents = await getCurrentVerifiedAgents(wallet);
   const verified = verifiedAgents.find((agent) => !expectedAgentId || agent.agentId === String(expectedAgentId));
   if (verified) return { agentId: verified.agentId, walletAddress: wallet };
-  throw new HttpError(403, "SELF_AGENT_REQUIRED", "This Privy wallet has no currently verified Self Agent ID. Link a verified agent before ordering.");
+  throw new HttpError(403, "SELF_AGENT_REQUIRED", "This wallet has no currently verified Self Agent ID. Link a verified agent before ordering.");
 }
 
 export function requireLinkedWallet(user, walletAddress) {
   const normalized = String(walletAddress || "").toLowerCase();
   if (!normalized || !user.walletAddresses.includes(normalized)) {
-    throw new HttpError(403, "WALLET_NOT_LINKED", "Connect a wallet linked to your verified Privy account.");
+    throw new HttpError(403, "WALLET_NOT_LINKED", "Use the wallet that signed in to AgentVTU.");
   }
   return normalized;
 }

@@ -90,7 +90,7 @@ index 4d300c9..46773ba 100644
          chains,
          defaultChainId,
          createWallet(o = {}) {
-+            if (attribution)
++            if (attribution && opts.allowUnattributedProvisioning !== true)
 +                throw new Error("Altana wallet provisioning cannot carry AgentVTU attribution. Nothing was sent.");
              return createWalletImpl({
                  networks: [...chains],
@@ -180,6 +180,20 @@ index 4d300c9..46773ba 100644
              });
          },
          fetchWithX402(o) {
+diff --git a/node_modules/@altananetwork/sdk/dist/client.d.ts b/node_modules/@altananetwork/sdk/dist/client.d.ts
+--- a/node_modules/@altananetwork/sdk/dist/client.d.ts
++++ b/node_modules/@altananetwork/sdk/dist/client.d.ts
+@@ -64,5 +64,10 @@ export type CreateClientOptions = {
+      * `false` sends transactions with no attribution tag. On by default: with
+      * no `appCode` the tag names the SDK alone.
+      */
+     attribution?: false;
++    /**
++     * Allows a trusted external CLI to perform the one-time untagged relay
++     * provisioning. Never enable this for browser or server-app clients.
++     */
++    allowUnattributedProvisioning?: boolean;
+ };
 diff --git a/node_modules/@altananetwork/sdk/dist/execute.js b/node_modules/@altananetwork/sdk/dist/execute.js
 index 2c21e0c..ab50289 100644
 --- a/node_modules/@altananetwork/sdk/dist/execute.js

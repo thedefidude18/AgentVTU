@@ -1,4 +1,4 @@
-import { getPool, HttpError, json, queryValue, readJson, requirePrivyUser, sendHttpError } from "./_shared.js";
+import { getPool, HttpError, json, queryValue, readJson, requireWalletUser, sendHttpError } from "./_shared.js";
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -11,7 +11,7 @@ export function notificationLimit(value) {
 
 export default async function handler(req, res) {
   try {
-    const user = await requirePrivyUser(req);
+    const user = await requireWalletUser(req);
     const pool = getPool();
 
     if (req.method === "GET") {

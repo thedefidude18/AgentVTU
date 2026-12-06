@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { getPool, HttpError, json, readJson, requirePrivyUser, sendHttpError, writeNotification } from "./_shared.js";
+import { getPool, HttpError, json, readJson, requireWalletUser, sendHttpError, writeNotification } from "./_shared.js";
 
 const REFERRAL_CODE_PATTERN = /^AV-[A-F0-9]{12}$/;
 
@@ -90,7 +90,7 @@ async function claimReferral(pool, userId, body) {
 
 export default async function handler(req, res) {
   try {
-    const user = await requirePrivyUser(req);
+    const user = await requireWalletUser(req);
     const pool = getPool();
     if (req.method === "GET") {
       const summary = await getReferralSummary(pool, user.userId);

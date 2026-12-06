@@ -6,7 +6,8 @@ import {
   json,
   queryValue,
   requireLinkedWallet,
-  requirePrivyUser,
+  requireWalletUser,
+  hasWalletSessionCookie,
   requireVerifiedAgent,
   sendHttpError,
 } from "./_shared.js";
@@ -204,7 +205,7 @@ async function createRequest(req, res, pool) {
 }
 
 async function requirePayer(req, body = {}) {
-  const user = await requirePrivyUser(req);
+  const user = await requireWalletUser(req);
   const walletAddress = requireLinkedWallet(user, body.walletAddress || queryValue(req, "walletAddress"));
   const agent = await requireVerifiedAgent(user.userId, walletAddress, body.payerAgentId || queryValue(req, "payerAgentId"));
   return { user, walletAddress, agent };
@@ -245,7 +246,7 @@ async function getRequest(req, res, pool, requestId) {
   const row = rowResult.rows[0];
   if (!row) throw new HttpError(404, "REQUEST_NOT_FOUND", "Agent recharge request not found.");
 
-  if (header(req, "authorization")) {
+  if (hasWalletSessionCookie(req)) {
     const payer = await requirePayer(req);
     if (row.payer_user_id !== payer.user.userId || row.payer_wallet_address !== payer.walletAddress ||
         row.payer_agent_id !== payer.agent.agentId) {

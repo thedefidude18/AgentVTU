@@ -11,7 +11,7 @@ test("notification limits default safely and clamp to the supported range", () =
   assert.equal(notificationLimit("invalid"), 30);
 });
 
-test("notification API does not expose a feed without Privy authentication", async () => {
+test("notification API does not expose a feed without a wallet session", async () => {
   const response = {
     headers: {},
     setHeader(name, value) { this.headers[name] = value; },

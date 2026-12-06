@@ -11,7 +11,7 @@ import {
   queryValue,
   readJson,
   requireLinkedWallet,
-  requirePrivyUser,
+  requireWalletUser,
   requireVerifiedAgent,
   sendHttpError,
   tryWriteNotification,
@@ -363,7 +363,7 @@ async function createOrLoadOrder(pool, userId, body, walletAddress, agent) {
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
-    await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [userId]);
+    await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [walletAddress]);
     const existing = await client.query("SELECT * FROM airtime_orders WHERE user_id = $1 AND idempotency_key = $2 FOR UPDATE", [userId, idempotencyKey]);
     if (existing.rowCount) {
       const order = existing.rows[0];
@@ -400,8 +400,9 @@ async function createOrLoadOrder(pool, userId, body, walletAddress, agent) {
       }
     }
     const spent = await client.query(
-      "SELECT COALESCE(SUM(amount_ngn), 0)::int AS total FROM airtime_orders WHERE user_id = $1 AND cap_day = $2 AND status = ANY($3::text[])",
-      [userId, capDay, ACTIVE_CAP_STATES],
+      `SELECT COALESCE(SUM(amount_ngn), 0)::int AS total FROM airtime_orders
+       WHERE (user_id = $1 OR wallet_address = $2) AND cap_day = $3 AND status = ANY($4::text[])`,
+      [userId, walletAddress, capDay, ACTIVE_CAP_STATES],
     );
     const attempted = Number(spent.rows[0].total) + amount;
     if (attempted > 5000) {
@@ -548,7 +549,7 @@ export default async function handler(req, res) {
   try {
     const pool = getPool();
     if (req.method === "GET") {
-      const user = await requirePrivyUser(req);
+      const user = await requireWalletUser(req);
       const key = String(queryValue(req, "key") || "");
       if (!key) throw new HttpError(400, "ORDER_KEY_REQUIRED", "Provide the order idempotency key.");
       const result = await pool.query("SELECT * FROM airtime_orders WHERE user_id = $1 AND idempotency_key = $2", [user.userId, key]);
@@ -583,20 +584,21 @@ export default async function handler(req, res) {
         throw new HttpError(403, "ALTANA_SESSION_KEY_MISMATCH", "The Altana session key must match the signing key of this Self Agent ID.");
       }
       const registration = await pool.query(
-        `SELECT user_id, agent_address FROM agent_registration_sessions
+        `SELECT wallet_address, agent_address FROM agent_registration_sessions
          WHERE agent_id = $1 AND stage = 'completed'
+           AND lower(agent_address) = lower($2)
          ORDER BY updated_at DESC LIMIT 1`,
-        [agentId],
+        [agentId, selfAgent.agentAddress],
       );
       if (!registration.rows[0] ||
           String(registration.rows[0].agent_address).toLowerCase() !== String(selfAgent.agentAddress).toLowerCase()) {
         throw new HttpError(403, "SELF_AGENT_NOT_LINKED", "Register this verified Self agent from the AgentVTU Profile before using its Altana session.");
       }
-      userId = registration.rows[0].user_id;
+      userId = `wallet:${String(registration.rows[0].wallet_address).toLowerCase()}`;
       walletAddress = requireAltanaWalletAddress(body.walletAddress);
       agent = { agentId };
     } else {
-      const user = await requirePrivyUser(req);
+      const user = await requireWalletUser(req);
       body = await readJson(req);
       userId = user.userId;
       walletAddress = requireLinkedWallet(user, body.walletAddress);

@@ -17,7 +17,7 @@ test("encrypts Self bearer tokens at rest and decrypts them for status polling",
   }
 });
 
-test("returns a JSON 401 when registration status is requested without Privy auth", async () => {
+test("returns a JSON 401 when registration status is requested without a wallet session", async () => {
   const previousDatabaseUrl = process.env.DATABASE_URL;
   process.env.DATABASE_URL ||= "postgresql://test:test@127.0.0.1:1/test";
   const response = {

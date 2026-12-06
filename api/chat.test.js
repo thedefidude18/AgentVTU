@@ -140,7 +140,7 @@ test("rejects malformed OpenRouter tool arguments instead of returning a success
   }
 });
 
-test("requires authenticated Privy identity before sending chat data to OpenRouter", async () => {
+test("requires wallet authentication before sending chat data to OpenRouter", async () => {
   const previousApiKey = process.env.OPENROUTER_API_KEY;
   const previousFetch = globalThis.fetch;
   process.env.OPENROUTER_API_KEY = "test-key";
@@ -149,7 +149,7 @@ test("requires authenticated Privy identity before sending chat data to OpenRout
   };
   const unauthenticatedHandler = createChatHandler({
     authenticate: async () => {
-      const error = new Error("Sign in with Privy to continue.");
+      const error = new Error("Connect your wallet and sign in to continue.");
       error.status = 401;
       error.code = "AUTH_REQUIRED";
       throw error;

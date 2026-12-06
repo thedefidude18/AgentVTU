@@ -1,4 +1,4 @@
-import { getCurrentVerifiedAgents, getPool, HttpError, json, requirePrivyUser, sendHttpError } from "./_shared.js";
+import { getCurrentVerifiedAgents, getPool, HttpError, json, requireWalletUser, sendHttpError } from "./_shared.js";
 
 function lagosDay() {
   const values = Object.fromEntries(new Intl.DateTimeFormat("en-CA", {
@@ -13,14 +13,14 @@ export default async function handler(req, res) {
       res.setHeader("Allow", "GET");
       throw new HttpError(405, "METHOD_NOT_ALLOWED", "Use GET to load account connections.");
     }
-    const user = await requirePrivyUser(req);
+    const user = await requireWalletUser(req);
     const pool = getPool();
     const day = lagosDay();
     const [spendResult, orderResult, registrationResult] = await Promise.all([
       pool.query(
         `SELECT COALESCE(SUM(amount_ngn), 0)::int AS total FROM airtime_orders
-         WHERE user_id = $1 AND cap_day = $2 AND status = ANY($3::text[])`,
-        [user.userId, day, ["payment_required", "settling", "settlement_unknown", "paid", "fulfillment_pending", "fulfillment_unknown", "delivered", "failed"]],
+         WHERE (user_id = $1 OR wallet_address = $2) AND cap_day = $3 AND status = ANY($4::text[])`,
+        [user.userId, user.address, day, ["payment_required", "settling", "settlement_unknown", "paid", "fulfillment_pending", "fulfillment_unknown", "delivered", "failed"]],
       ),
       pool.query(
         `SELECT id, amount_ngn, network, service, phone, status, settlement_tx, vtpass_transaction_id,
