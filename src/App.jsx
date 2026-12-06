@@ -80,6 +80,7 @@ const NAV = [
   { id: "settings", label: "Settings", icon: "settings" },
 ];
 const MOBILE_NAV_IDS = ["overview", "recharge", "exchange", "wallet", "profile"];
+const ACTIVE_SELF_REGISTRATION_STAGES = ["qr-ready", "pending", "waiting", "processing", "qr_scanned"];
 
 const ICONS = {
   grid: <><rect x="3" y="3" width="7" height="7" rx="2" /><rect x="14" y="3" width="7" height="7" rx="2" /><rect x="3" y="14" width="7" height="7" rx="2" /><rect x="14" y="14" width="7" height="7" rx="2" /></>,
@@ -246,6 +247,7 @@ function App() {
   const [accountLoading, setAccountLoading] = useState(false);
   const [accountRefreshKey, setAccountRefreshKey] = useState(0);
   const [agentRegistrations, setAgentRegistrations] = useState([]);
+  const [selfRegistrationModalId, setSelfRegistrationModalId] = useState("");
   const [registrationBusy, setRegistrationBusy] = useState(false);
   const [erc8004Endpoint, setErc8004Endpoint] = useState(import.meta.env.VITE_AGENT_PUBLIC_URL || "");
   const [erc8004Busy, setErc8004Busy] = useState(false);
@@ -257,7 +259,15 @@ function App() {
   const toastSequence = useRef(0);
   const toastTimers = useRef(new Map());
   const celebrationTimer = useRef(null);
+  const shownSelfRegistrationId = useRef("");
   const connectedWallet = wallets.find((item) => item.linked) || wallets[0] || null;
+  const activeSelfRegistration = agentRegistrations.find((registration) =>
+    ACTIVE_SELF_REGISTRATION_STAGES.includes(registration.stage)
+      && (registration.scanUrl || registration.deepLink),
+  ) || null;
+  const selfRegistrationModal = agentRegistrations.find((registration) =>
+    registration.id === selfRegistrationModalId,
+  ) || null;
   const payerAgent = verifiedAgents.find((item) =>
     item.walletAddress?.toLowerCase() === connectedWallet?.address?.toLowerCase()
       && item.isVerified === true
@@ -428,6 +438,21 @@ function App() {
     })();
     return () => { cancelled = true; };
   }, [authReady, authenticated, walletsReady, accountRefreshKey]);
+
+  useEffect(() => {
+    if (!activeSelfRegistration || shownSelfRegistrationId.current === activeSelfRegistration.id) return;
+    shownSelfRegistrationId.current = activeSelfRegistration.id;
+    setSelfRegistrationModalId(activeSelfRegistration.id);
+  }, [activeSelfRegistration]);
+
+  useEffect(() => {
+    if (!selfRegistrationModalId) return undefined;
+    const closeOnEscape = (event) => {
+      if (event.key === "Escape") setSelfRegistrationModalId("");
+    };
+    document.addEventListener("keydown", closeOnEscape);
+    return () => document.removeEventListener("keydown", closeOnEscape);
+  }, [selfRegistrationModalId]);
 
   useEffect(() => {
     if (!authReady || !authenticated || !connectedWallet || !payerAgent) {
@@ -618,6 +643,10 @@ function App() {
       const payload = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(payload.error || "Could not start agent registration.");
       setAgentRegistrations((current) => [payload.registration, ...current.filter((item) => item.id !== payload.registration.id)]);
+      if (payload.registration.scanUrl || payload.registration.deepLink) {
+        shownSelfRegistrationId.current = payload.registration.id;
+        setSelfRegistrationModalId(payload.registration.id);
+      }
       notify("Self registration started. Scan the QR with the Self app.", "info");
     } catch (error) {
       notify(error?.message || "Could not start agent registration.", "error");
@@ -730,6 +759,7 @@ function App() {
       return;
     }
     navigateToPage(navItem("profile"));
+    if (activeSelfRegistration) setSelfRegistrationModalId(activeSelfRegistration.id);
   };
   const referralLink = referralSummary?.code
     ? `${window.location.origin}/?ref=${encodeURIComponent(referralSummary.code)}`
@@ -1867,10 +1897,10 @@ function App() {
                   <div className="agent-registration-status">
                     <strong>Registration: {agentRegistrations[0].stage}</strong>
                     {agentRegistrations[0].agentId && <small>Agent ID #{agentRegistrations[0].agentId}</small>}
-                    {agentRegistrations[0].scanUrl && ["pending", "waiting", "processing", "qr_scanned"].includes(agentRegistrations[0].stage) && (
-                      <a href={agentRegistrations[0].scanUrl} target="_blank" rel="noreferrer">Open Self registration QR</a>
+                    {ACTIVE_SELF_REGISTRATION_STAGES.includes(agentRegistrations[0].stage) && (agentRegistrations[0].scanUrl || agentRegistrations[0].deepLink) && (
+                      <button type="button" className="outline-button" onClick={() => setSelfRegistrationModalId(agentRegistrations[0].id)}>View verification QR</button>
                     )}
-                    {["pending", "waiting", "processing", "qr_scanned"].includes(agentRegistrations[0].stage) && (
+                    {ACTIVE_SELF_REGISTRATION_STAGES.includes(agentRegistrations[0].stage) && (
                       <button type="button" className="outline-button" onClick={() => refreshAgentRegistration(agentRegistrations[0].id).catch((error) => notify(error.message, "error"))}>Check status</button>
                     )}
                   </div>
@@ -1978,6 +2008,66 @@ function App() {
           </footer>
         </main>
       </div>
+
+      {selfRegistrationModal && (
+        <div className="self-registration-overlay" onClick={() => setSelfRegistrationModalId("")}>
+          <section
+            className="self-registration-dialog"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="self-registration-title"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <button type="button" className="self-registration-close" aria-label="Close verification" onClick={() => setSelfRegistrationModalId("")}>
+              <Icon name="close" size={21} />
+            </button>
+            <span className="section-kicker">ACCOUNT VERIFICATION</span>
+            <h2 id="self-registration-title">Verify with Self</h2>
+            <p>
+              {selfRegistrationModal.stage === "completed"
+                ? "Self verification is complete. Your Agent ID is ready."
+                : selfRegistrationModal.stage === "failed"
+                  ? "Self verification failed. Close this dialog and start a new registration."
+                  : selfRegistrationModal.stage === "expired"
+                    ? "This Self registration has expired. Close this dialog and start a new registration."
+                    : selfRegistrationModal.stage === "qr_scanned"
+                      ? "QR scanned. Complete the verification in the Self app, then check the status here."
+                      : "Scan this QR code with the Self app to complete your AgentVTU identity verification."}
+            </p>
+            {selfRegistrationModal.stage === "completed" ? (
+              <div className="self-registration-result">Verified</div>
+            ) : ["failed", "expired"].includes(selfRegistrationModal.stage) ? (
+              <div className="self-registration-result">Registration {selfRegistrationModal.stage}</div>
+            ) : selfRegistrationModal.scanUrl ? (
+              <img className="self-registration-qr" src={selfRegistrationModal.scanUrl} alt="Self verification QR code" />
+            ) : (
+              <div className="self-registration-qr-placeholder">Open the Self app to continue verification.</div>
+            )}
+            <div className="self-registration-stage">Registration: {selfRegistrationModal.stage}</div>
+            {!["completed", "failed", "expired"].includes(selfRegistrationModal.stage) && selfRegistrationModal.deepLink && (
+              <a className="lime-button self-registration-open-app" href={selfRegistrationModal.deepLink} target="_blank" rel="noreferrer">
+                Open in Self app
+              </a>
+            )}
+            {!["completed", "failed", "expired"].includes(selfRegistrationModal.stage) && selfRegistrationModal.scanUrl && (
+              <a className="self-registration-qr-link" href={selfRegistrationModal.scanUrl} target="_blank" rel="noreferrer">
+                Open QR in a new tab
+              </a>
+            )}
+            {ACTIVE_SELF_REGISTRATION_STAGES.includes(selfRegistrationModal.stage) ? (
+              <button
+                type="button"
+                className="outline-button self-registration-check"
+                onClick={() => refreshAgentRegistration(selfRegistrationModal.id).catch((error) => notify(error.message, "error"))}
+              >
+                Check verification status
+              </button>
+            ) : (
+              <button type="button" className="outline-button self-registration-check" onClick={() => setSelfRegistrationModalId("")}>Close</button>
+            )}
+          </section>
+        </div>
+      )}
 
       {airtimeConfirmOpen && (
         <div className="mobile-airtime-overlay" onClick={() => setAirtimeConfirmOpen(false)}>
