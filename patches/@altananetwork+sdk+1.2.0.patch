@@ -1,0 +1,468 @@
+diff --git a/node_modules/@altananetwork/sdk/dist/agentIdentity.js b/node_modules/@altananetwork/sdk/dist/agentIdentity.js
+index 86b41aa..95931ba 100644
+--- a/node_modules/@altananetwork/sdk/dist/agentIdentity.js
++++ b/node_modules/@altananetwork/sdk/dist/agentIdentity.js
+@@ -99,7 +99,7 @@ export async function registerAgentIdentity(opts, deps = REAL_DEPS) {
+             return { status: "skipped", chainId, reason: "already-registered" };
+         }
+         const file = agentIdentityFile(opts.network, opts.wallet.address, opts.identity);
+-        const sent = await deps.register(opts.wallet, opts.signer, { agentUri: encodeErc8004AgentUri(file), metadata: [ALTANA_AGENT_TAG] }, { network: opts.network, ...(opts.feeToken ? { feeToken: opts.feeToken } : {}) });
++        const sent = await deps.register(opts.wallet, opts.signer, { agentUri: encodeErc8004AgentUri(file), metadata: [ALTANA_AGENT_TAG] }, { network: opts.network, ...(opts.feeToken ? { feeToken: opts.feeToken } : {}), ...(opts.attribution ? { attribution: opts.attribution } : {}) });
+         return {
+             status: "registered",
+             chainId,
+@@ -153,6 +153,7 @@ export async function afterFirstAction(args, deps = REAL_DEPS) {
+             network: args.network,
+             ...(args.option ? { identity: args.option } : {}),
+             ...(args.feeToken ? { feeToken: args.feeToken } : {}),
++            ...(args.attribution ? { attribution: args.attribution } : {}),
+         }, deps);
+     }
+     catch (error) {
+diff --git a/node_modules/@altananetwork/sdk/dist/approveSignatureChecker.js b/node_modules/@altananetwork/sdk/dist/approveSignatureChecker.js
+index 8b0ad35..e0526f8 100644
+--- a/node_modules/@altananetwork/sdk/dist/approveSignatureChecker.js
++++ b/node_modules/@altananetwork/sdk/dist/approveSignatureChecker.js
+@@ -67,7 +67,7 @@ async function setChecker(wallet, adminSigner, opts, config) {
+         isApproved: opts.isApproved,
+     });
+     const relayClient = buildRelayClient(network);
+-    const callsId = await submitCalls(relayClient, wallet.address, adminSigner, [call], { ...(feeToken ? { feeToken } : {}), submittingKey: adminKeyDesc, network });
++    const callsId = await submitCalls(relayClient, wallet.address, adminSigner, [call], { ...(feeToken ? { feeToken } : {}), ...(config.attribution ? { attribution: config.attribution } : {}), submittingKey: adminKeyDesc, network });
+     const result = await waitForCalls(relayClient, callsId);
+     return {
+         callsId,
+diff --git a/node_modules/@altananetwork/sdk/dist/approveTokenForPermit2.js b/node_modules/@altananetwork/sdk/dist/approveTokenForPermit2.js
+index 43ad0ca..9338bd4 100644
+--- a/node_modules/@altananetwork/sdk/dist/approveTokenForPermit2.js
++++ b/node_modules/@altananetwork/sdk/dist/approveTokenForPermit2.js
+@@ -39,6 +39,7 @@ export function approveTokenForPermit2(wallet, adminSigner, token, config) {
+     return execute(wallet, adminSigner, buildApproveTokenForPermit2Call(token, config.amount), {
+         network: config.network,
+         ...(config.feeToken ? { feeToken: config.feeToken } : {}),
++        ...(config.attribution ? { attribution: config.attribution } : {}),
+     });
+ }
+ //# sourceMappingURL=approveTokenForPermit2.js.map
+\ No newline at end of file
+diff --git a/node_modules/@altananetwork/sdk/dist/attribution.js b/node_modules/@altananetwork/sdk/dist/attribution.js
+index 65485f9..8667251 100644
+--- a/node_modules/@altananetwork/sdk/dist/attribution.js
++++ b/node_modules/@altananetwork/sdk/dist/attribution.js
+@@ -95,6 +95,16 @@ export function tagCalls(calls, tag, opts) {
+         return calls;
+     return calls.map((call, i) => (i === index ? { ...call, data: concat([call.data ?? "0x", tag]) } : call));
+ }
++/** Tag calls or refuse to let a transaction proceed without an attribution suffix. */
++export function callsWithAttribution(calls, tag, opts = {}) {
++    if (!tag)
++        return calls;
++    const tagged = tagCalls(calls, tag, opts);
++    if (tagged === calls) {
++        throw new Error("Altana attribution is required, but this operation has no safely taggable call. Nothing was sent.");
++    }
++    return tagged;
++}
+ /**
+  * Reads the tag from a call's data, or from a whole transaction's input.
+  *
+diff --git a/node_modules/@altananetwork/sdk/dist/client.js b/node_modules/@altananetwork/sdk/dist/client.js
+index 4d300c9..46773ba 100644
+--- a/node_modules/@altananetwork/sdk/dist/client.js
++++ b/node_modules/@altananetwork/sdk/dist/client.js
+@@ -85,7 +85,7 @@ export function createClientWith(opts, io) {
+         const network = resolve(o.chainId);
+         return { networks: [network], one: network.chainId };
+     }
+-    function grantOptions(o) {
++    function grantOptions(o, attribution) {
+         return {
+             permissions: o.permissions,
+             expiry: o.expiry,
+@@ -96,18 +96,23 @@ export function createClientWith(opts, io) {
+             ...(o.feeSpendLimit !== undefined ? { feeSpendLimit: o.feeSpendLimit } : {}),
+             ...(o.x402Tokens ? { x402Tokens: o.x402Tokens } : {}),
+             ...(o.expectedCost ? { expectedCost: o.expectedCost } : {}),
++            ...(attribution ? { attribution } : {}),
+         };
+     }
+     return {
+         chains,
+         defaultChainId,
+         createWallet(o = {}) {
++            if (attribution)
++                throw new Error("Altana wallet provisioning cannot carry AgentVTU attribution. Nothing was sent.");
+             return createWalletImpl({
+                 networks: [...chains],
+                 ...(o.signer ? { signer: o.signer } : {}),
+             });
+         },
+         createPasskeyWallet(o) {
++            if (attribution)
++                throw new Error("Altana wallet provisioning cannot carry AgentVTU attribution. Nothing was sent.");
+             return createPasskeyWalletImpl({
+                 name: o.name,
+                 networks: [...chains],
+@@ -151,16 +156,19 @@ export function createClientWith(opts, io) {
+         async grantSession(o) {
+             const target = grantTarget(o, "grantSession");
+             const agentIdentity = o.agentIdentity ?? opts.agentIdentity;
+-            const result = await runGrantSession(o.wallet, o.signer, grantOptions(o), {
++            const result = await runGrantSession(o.wallet, o.signer, grantOptions(o, attribution), {
+                 networks: target.networks,
+                 ...(o.feeToken ? { feeToken: o.feeToken } : {}),
+                 ...(agentIdentity !== undefined ? { agentIdentity } : {}),
++                ...(attribution ? { attribution } : {}),
+             }, sessionLegs);
+             // Several chains: the result says how each went, and nothing throws.
+             // One chain: the account leg there decides, as it did up to 0.9.0.
+             return target.one === undefined ? result : oneChainGrant(result, target.one);
+         },
+         async revokeSession(o) {
++            if (attribution)
++                throw new Error("Altana session revocation cannot carry AgentVTU attribution. Revoke this session in Altana's own wallet interface; nothing was sent.");
+             const named = resolve(o.chainId);
+             const result = await runRevokeSession(o.wallet, o.signer, o.session, {
+                 networks: chains,
+@@ -173,7 +181,7 @@ export function createClientWith(opts, io) {
+         // never takes the throwing path of a one-chain grant.
+         async quoteGrantSession(o) {
+             const target = grantTarget(o, "quoteGrantSession");
+-            return quoteGrantSessionImpl(o.wallet, o.signer, grantOptions(o), { networks: target.networks, ...(o.feeToken ? { feeToken: o.feeToken } : {}) }, sessionLegs);
++            return quoteGrantSessionImpl(o.wallet, o.signer, grantOptions(o, attribution), { networks: target.networks, ...(o.feeToken ? { feeToken: o.feeToken } : {}), ...(attribution ? { attribution } : {}) }, sessionLegs);
+         },
+         quoteRevokeSession(o) {
+             return quoteRevokeSessionImpl(o.wallet, o.signer, o.session, { networks: chains, ...(o.feeToken ? { feeToken: o.feeToken } : {}) }, sessionLegs);
+@@ -182,6 +190,7 @@ export function createClientWith(opts, io) {
+             return registerSessionKeyImpl(o.wallet, o.signer, o.session, {
+                 network: resolve(o.chainId),
+                 ...(o.feeToken ? { feeToken: o.feeToken } : {}),
++                ...(attribution ? { attribution } : {}),
+             });
+         },
+         syncSessionToCache(o) {
+@@ -189,6 +198,7 @@ export function createClientWith(opts, io) {
+             return syncSessionToCacheImpl(wallet, signer, session, {
+                 network: resolve(chainId),
+                 ...rest,
++                ...(attribution ? { attribution } : {}),
+             });
+         },
+         balances(o) {
+@@ -214,6 +224,7 @@ export function createClientWith(opts, io) {
+                 network: resolve(o.chainId),
+                 ...(identity ? { identity } : {}),
+                 ...(o.feeToken ? { feeToken: o.feeToken } : {}),
++                ...(attribution ? { attribution } : {}),
+             });
+         },
+         signOrder(o) {
+@@ -226,12 +237,14 @@ export function createClientWith(opts, io) {
+             return approveSignatureCheckerImpl(o.wallet, o.signer, { session: o.session, checker: o.checker }, {
+                 network: resolve(o.chainId),
+                 ...(o.feeToken ? { feeToken: o.feeToken } : {}),
++                ...(attribution ? { attribution } : {}),
+             });
+         },
+         revokeSignatureChecker(o) {
+             return revokeSignatureCheckerImpl(o.wallet, o.signer, { session: o.session, checker: o.checker }, {
+                 network: resolve(o.chainId),
+                 ...(o.feeToken ? { feeToken: o.feeToken } : {}),
++                ...(attribution ? { attribution } : {}),
+             });
+         },
+         approveTokenForPermit2(o) {
+@@ -239,6 +252,7 @@ export function createClientWith(opts, io) {
+                 network: resolve(o.chainId),
+                 ...(o.feeToken ? { feeToken: o.feeToken } : {}),
+                 ...(o.amount !== undefined ? { amount: o.amount } : {}),
++                ...(attribution ? { attribution } : {}),
+             });
+         },
+         fetchWithX402(o) {
+diff --git a/node_modules/@altananetwork/sdk/dist/execute.js b/node_modules/@altananetwork/sdk/dist/execute.js
+index 2c21e0c..ab50289 100644
+--- a/node_modules/@altananetwork/sdk/dist/execute.js
++++ b/node_modules/@altananetwork/sdk/dist/execute.js
+@@ -5,7 +5,6 @@ import { forgetAppLane, withAppLaneNonce } from "./internal/appNonceLane.js";
+ import { expiredSessionError, sessionHasExpired } from "./errors.js";
+ import { keyHashForSigner } from "./internal/erc1271.js";
+ import { afterFirstAction } from "./agentIdentity.js";
+-import { tagCalls } from "./attribution.js";
+ export async function execute(walletOrSession, signerOrCalls, callsOrOpts, maybeOpts) {
+     const { receipts: _receipts, ...result } = await executeWithReceipts(walletOrSession, signerOrCalls, callsOrOpts, maybeOpts);
+     // A session never sets a wallet up, so only the admin form can have been a
+@@ -21,6 +20,7 @@ export async function execute(walletOrSession, signerOrCalls, callsOrOpts, maybe
+         option: opts.agentIdentity,
+         action: result.status === "CONFIRMED" ? "confirmed" : result.status === "PENDING" ? "pending" : "failed",
+         ...(opts.feeToken ? { feeToken: opts.feeToken } : {}),
++        ...(opts.attribution ? { attribution: opts.attribution } : {}),
+     });
+     return agentIdentity ? { ...result, agentIdentity } : result;
+ }
+@@ -61,7 +61,6 @@ export async function executeWithReceipts(walletOrSession, signerOrCalls, callsO
+     }
+     const relayClient = buildRelayClient(network);
+     const userCalls = Array.isArray(callsArg) ? callsArg : [callsArg];
+-    const { calls: sentCalls, untaggedCalls } = withAttribution(userCalls, opts.attribution, isSessionCall);
+     // The key that's signing the intent — admin for the wallet path, session
+     // for the session path. KeyStore first-action registration (if needed) is
+     // injected inside submitCalls.
+@@ -97,10 +96,10 @@ export async function executeWithReceipts(walletOrSession, signerOrCalls, callsO
+         keyHash: keyHashForSigner(signer),
+     };
+     return await withAppLaneNonce(lane, async (nonce, laneSeqKey) => {
+-        const { callsId, feeToken } = await submitCallsDetailed(relayClient, walletAddress, signer, sentCalls, {
++        const { callsId, feeToken } = await submitCallsDetailed(relayClient, walletAddress, signer, userCalls, {
+             ...(opts.feeToken ? { feeToken: opts.feeToken } : {}),
+             ...(nonce !== undefined ? { nonce } : {}),
+-            ...(untaggedCalls ? { untaggedCalls } : {}),
++            ...(opts.attribution ? { attribution: opts.attribution } : {}),
+             submittingKey,
+             network,
+         });
+@@ -164,10 +163,9 @@ function silentlyDroppedMessage(args) {
+ export async function quoteExecute(walletOrSession, signerOrCalls, callsOrOpts, maybeOpts) {
+     const { walletAddress, signer, userCalls, submittingKey, opts } = intentOf(walletOrSession, signerOrCalls, callsOrOpts, maybeOpts);
+     // Quoted with the same tag `execute` sends, so the fee is for the same bytes.
+-    const { calls: sentCalls, untaggedCalls } = withAttribution(userCalls, opts.attribution, submittingKey.role === "session");
+-    return quoteCalls(buildRelayClient(opts.network), walletAddress, signer, sentCalls, {
++    return quoteCalls(buildRelayClient(opts.network), walletAddress, signer, userCalls, {
+         ...(opts.feeToken ? { feeToken: opts.feeToken } : {}),
+-        ...(untaggedCalls ? { untaggedCalls } : {}),
++        ...(opts.attribution ? { attribution: opts.attribution } : {}),
+         submittingKey,
+         network: opts.network,
+     });
+@@ -185,16 +183,6 @@ function intentOf(walletOrSession, signerOrCalls, callsOrOpts, maybeOpts) {
+         : { type: "secp256k1", publicKey: signer.publicKey, role: "admin" };
+     return { walletAddress, signer, userCalls, submittingKey, opts };
+ }
+-/**
+- * The calls to send, tagged when the client asked for attribution, and the
+- * caller's own calls to fall back to when a call was tagged.
+- */
+-function withAttribution(userCalls, tag, session) {
+-    if (!tag)
+-        return { calls: userCalls };
+-    const calls = tagCalls(userCalls, tag, { session });
+-    return calls === userCalls ? { calls } : { calls, untaggedCalls: userCalls };
+-}
+ function isSession(x) {
+     return "walletAddress" in x;
+ }
+diff --git a/node_modules/@altananetwork/sdk/dist/grantSession.js b/node_modules/@altananetwork/sdk/dist/grantSession.js
+index 274154a..8c930cf 100644
+--- a/node_modules/@altananetwork/sdk/dist/grantSession.js
++++ b/node_modules/@altananetwork/sdk/dist/grantSession.js
+@@ -75,6 +75,7 @@ export async function runGrantSession(wallet, adminSigner, opts, config, deps) {
+     }
+     // Undefined lets the relay charge whichever accepted token the wallet holds.
+     const feeToken = config.feeToken;
++    const attribution = config.attribution;
+     const onStatus = opts.onStatus;
+     const sessionSigner = opts.sessionSigner ?? ephemeralSessionSigner();
+     const keyId = deriveKeyId(sessionSigner.publicKey);
+@@ -196,6 +197,7 @@ export async function runGrantSession(wallet, adminSigner, opts, config, deps) {
+             // The caller's own quote, for wording a refusal in the token the wallet
+             // pays with. The relay will not quote for a request it has refused.
+             ...(opts.expectedCost ? { expectedCost: opts.expectedCost } : {}),
++            ...(attribution ? { attribution } : {}),
+         });
+     };
+     registries.forEach((r, i) => {
+@@ -294,6 +296,7 @@ export async function runGrantSession(wallet, adminSigner, opts, config, deps) {
+                 adminSigner,
+                 calls,
+                 ...(feeToken ? { feeToken } : {}),
++                ...(attribution ? { attribution } : {}),
+                 authorizeKeys: [descriptor],
+                 needBlockNumber: bundle,
+             });
+@@ -356,7 +359,7 @@ export async function runGrantSession(wallet, adminSigner, opts, config, deps) {
+             chainId: n.chainId,
+             prove: async () => {
+                 onStatus?.("cache-sync", { chainId: n.chainId });
+-                return legFromCacheReport(await deps.proveIntoCache(wallet, adminSigner, sessionSigner.publicKey, n, written?.blockNumber, feeToken));
++                return legFromCacheReport(await deps.proveIntoCache(wallet, adminSigner, sessionSigner.publicKey, n, written?.blockNumber, feeToken, attribution));
+             },
+         };
+     };
+diff --git a/node_modules/@altananetwork/sdk/dist/internal/cachedRegistry.js b/node_modules/@altananetwork/sdk/dist/internal/cachedRegistry.js
+index 02eb13a..eb4aa7c 100644
+--- a/node_modules/@altananetwork/sdk/dist/internal/cachedRegistry.js
++++ b/node_modules/@altananetwork/sdk/dist/internal/cachedRegistry.js
+@@ -27,6 +27,7 @@ import { buildFirstActionPrepend, KEY_REGISTERED_EVENT, readIsValidKey, register
+ import { blockNumberOfWrite, buildPublicClient, buildRelayClient, faucetHint, submitCalls, waitForCalls, } from "./relay.js";
+ import { withFailureContext } from "../errors.js";
+ import { NATIVE_TOKEN } from "../config.js";
++import { callsWithAttribution } from "../attribution.js";
+ /** True when the network's KeyStore lives on another chain behind a local cache. */
+ export function isCachedRegistry(network) {
+     return network.registry?.kind === "cached";
+@@ -321,6 +322,7 @@ async function submitOneRelayedWrite(args) {
+             operation: `registering this key on ${registry.chain.name}`,
+             ...(args.expectedCost ? { expectedCost: args.expectedCost } : {}),
+             ...(args.fundFrom ? { fundFrom: args.fundFrom } : {}),
++            ...(args.attribution ? { attribution: args.attribution } : {}),
+             submittingKey: { type: "secp256k1", publicKey: adminSigner.publicKey, role: "admin" },
+             network: registry,
+             // These calls ARE the first-action registration, so submitCalls must not
+@@ -420,6 +422,7 @@ export async function submitRegistryWrite(registry, args) {
+                 ...(args.expectedCost ? { expectedCost: args.expectedCost } : {}),
+                 ...(args.fundFrom ? { fundFrom: args.fundFrom } : {}),
+                 ...(args.onWaiting ? { onWaiting: () => args.onWaiting("root") } : {}),
++                ...(args.attribution ? { attribution: args.attribution } : {}),
+                 ...(args.timing ? { timing: args.timing } : {}),
+             });
+             rootRegistration = root;
+@@ -468,6 +471,7 @@ export async function submitRegistryWrite(registry, args) {
+             ...(args.fundFrom ? { fundFrom: args.fundFrom } : {}),
+             submittingKey: { type: "secp256k1", publicKey: adminSigner.publicKey, role: "admin" },
+             network: registry,
++            ...(args.attribution ? { attribution: args.attribution } : {}),
+         });
+         const result = await waitForCalls(relayClient, callsId, args.timing?.waitMs, args.timing?.pollMs, {
+             chainId: registry.chainId,
+@@ -537,7 +541,8 @@ export async function submitRegistryWrite(registry, args) {
+         walletAddress,
+         adminPublicKey: adminSigner.publicKey,
+     });
+-    const allCalls = prepend.length > 0 ? [...prepend, ...calls] : calls;
++    const allCalls = (prepend.length > 0 ? [...prepend, ...calls] : calls)
++        .map((call) => callsWithAttribution([call], args.attribution)[0]);
+     const required = allCalls.reduce((sum, c) => sum + (c.value ?? 0n), 0n);
+     await assertRegistryFunding(registryClient, registry, plan.account.address, required);
+     const walletClient = createWalletClient({
+diff --git a/node_modules/@altananetwork/sdk/dist/internal/relay.js b/node_modules/@altananetwork/sdk/dist/internal/relay.js
+index f90183b..1752cf6 100644
+--- a/node_modules/@altananetwork/sdk/dist/internal/relay.js
++++ b/node_modules/@altananetwork/sdk/dist/internal/relay.js
+@@ -16,6 +16,7 @@ import { hasRawPrivateKey } from "./signer.js";
+ import { isPasskeySigner, passkeyToPortoKey, } from "./passkey.js";
+ import { buildFirstActionPrepend } from "./keystore.js";
+ import { isKnownRegistered, noteFirstAction } from "./firstActions.js";
++import { callsWithAttribution } from "../attribution.js";
+ /** Faucet for Celo Sepolia (chainId 11142220). */
+ export const CELO_SEPOLIA_FAUCET_URL = "https://faucet.celo.org/celo-sepolia";
+ /** Faucet for BNB Smart Chain testnet (chainId 97). */
+@@ -699,22 +700,13 @@ function toBigInt(x) {
+         return BigInt(x);
+     return 0n;
+ }
+-/**
+- * `prepareIntent`, falling back to the calls without their attribution tag
+- * when the relay refuses the tagged ones. A refusal that has nothing to do
+- * with the tag is refused again the second time, and that second answer,
+- * about the caller's own calls, is the one thrown.
+- */
++/** Prepare only tagged calls; untaggable operations fail before relay submission. */
+ async function prepareTaggedIntent(client, walletAddress, signer, calls, opts) {
+-    const { untaggedCalls, ...rest } = opts;
+-    if (!untaggedCalls)
+-        return prepareIntent(client, walletAddress, signer, calls, rest);
+-    try {
+-        return await prepareIntent(client, walletAddress, signer, calls, rest);
+-    }
+-    catch {
+-        return prepareIntent(client, walletAddress, signer, untaggedCalls, rest);
+-    }
++    const { attribution, ...rest } = opts;
++    const taggedCalls = callsWithAttribution(calls, attribution, {
++        session: opts.submittingKey.role === "session",
++    });
++    return prepareIntent(client, walletAddress, signer, taggedCalls, rest);
+ }
+ async function prepareIntent(client, walletAddress, signer, calls, opts) {
+     const isAdmin = opts.submittingKey.role === "admin";
+diff --git a/node_modules/@altananetwork/sdk/dist/internal/sessionLegs.js b/node_modules/@altananetwork/sdk/dist/internal/sessionLegs.js
+index fb77220..1a51a36 100644
+--- a/node_modules/@altananetwork/sdk/dist/internal/sessionLegs.js
++++ b/node_modules/@altananetwork/sdk/dist/internal/sessionLegs.js
+@@ -54,6 +54,7 @@ export const realSessionLegDeps = {
+                 network,
+                 ...(args.authorizeKeys ? { authorizeKeys: args.authorizeKeys } : {}),
+                 ...(args.revokeKeys ? { revokeKeys: args.revokeKeys } : {}),
++                ...(args.attribution ? { attribution: args.attribution } : {}),
+             });
+             const result = await waitForCalls(relayClient, callsId);
+             const raw = {
+@@ -99,6 +100,7 @@ export const realSessionLegDeps = {
+                 ...(args.onStep ? { onStep: args.onStep } : {}),
+                 ...(args.onWaiting ? { onWaiting: args.onWaiting } : {}),
+                 ...(args.expectedCost ? { expectedCost: args.expectedCost } : {}),
++                ...(args.attribution ? { attribution: args.attribution } : {}),
+             });
+             return {
+                 via: written.via,
+diff --git a/node_modules/@altananetwork/sdk/dist/registerSessionKey.js b/node_modules/@altananetwork/sdk/dist/registerSessionKey.js
+index 2cf730e..3cf071d 100644
+--- a/node_modules/@altananetwork/sdk/dist/registerSessionKey.js
++++ b/node_modules/@altananetwork/sdk/dist/registerSessionKey.js
+@@ -43,6 +43,7 @@ export async function registerSessionKey(wallet, adminSigner, session, config) {
+                     expiry: session.expiry,
+                 }),
+             ],
++            ...(config.attribution ? { attribution: config.attribution } : {}),
+         });
+         const registryReport = {
+             chainId: written.chainId,
+@@ -60,7 +61,7 @@ export async function registerSessionKey(wallet, adminSigner, session, config) {
+                 reason: unknownRegistryBlockReason(written.chainId, written.blockNumberError),
+             }
+             : written.status === "CONFIRMED"
+-                ? await proveIntoCache(wallet, adminSigner, session.publicKey, network, written.blockNumber, feeToken)
++                ? await proveIntoCache(wallet, adminSigner, session.publicKey, network, written.blockNumber, feeToken, config.attribution)
+                 : {
+                     chainId: network.chainId,
+                     status: "SKIPPED",
+@@ -104,6 +105,7 @@ export async function registerSessionKey(wallet, adminSigner, session, config) {
+         ...(feeToken ? { feeToken } : {}),
+         submittingKey: adminKeyDesc,
+         network,
++        ...(config.attribution ? { attribution: config.attribution } : {}),
+     });
+     const result = await waitForCalls(relayClient, callsId);
+     return {
+diff --git a/node_modules/@altananetwork/sdk/dist/syncSessionToCache.js b/node_modules/@altananetwork/sdk/dist/syncSessionToCache.js
+index a87120c..6c48b15 100644
+--- a/node_modules/@altananetwork/sdk/dist/syncSessionToCache.js
++++ b/node_modules/@altananetwork/sdk/dist/syncSessionToCache.js
+@@ -36,12 +36,13 @@ const realSyncDeps = {
+     readL1Anchor,
+     buildPopulateKeyCall,
+     readCachedKey,
+-    async submitProof({ relayClient, wallet, adminSigner, call, feeToken, network }) {
++    async submitProof({ relayClient, wallet, adminSigner, call, feeToken, network, attribution }) {
+         const adminKeyDesc = { type: "secp256k1", publicKey: adminSigner.publicKey, role: "admin" };
+         const callsId = await submitCalls(relayClient, wallet.address, adminSigner, [call], {
+             ...(feeToken ? { feeToken } : {}),
+             submittingKey: adminKeyDesc,
+             network,
++            ...(attribution ? { attribution } : {}),
+         });
+         return { callsId, status: await waitForCalls(relayClient, callsId) };
+     },
+@@ -138,6 +139,7 @@ export async function runSyncSessionToCache(wallet, adminSigner, sessionOrPublic
+                 call: { to: call.to, value: call.value, data: call.data },
+                 ...(feeToken ? { feeToken } : {}),
+                 network,
++                ...(opts.attribution ? { attribution: opts.attribution } : {}),
+             }));
+         }
+         catch (err) {
+@@ -225,12 +227,13 @@ async function anchorMoved(deps, l2Client, used) {
+  * CacheSyncReport. Shared by grantSession, revokeSession and
+  * registerSessionKey, which all report the proof rather than throw on it.
+  */
+-export async function proveIntoCache(wallet, adminSigner, publicKey, network, afterL1Block, feeToken) {
++export async function proveIntoCache(wallet, adminSigner, publicKey, network, afterL1Block, feeToken, attribution) {
+     try {
+         const synced = await syncSessionToCache(wallet, adminSigner, publicKey, {
+             network,
+             ...(afterL1Block !== undefined ? { afterL1Block } : {}),
+             ...(feeToken ? { feeToken } : {}),
++            ...(attribution ? { attribution } : {}),
+             requireKeyInProof: true,
+         });
+         return {

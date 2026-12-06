@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { decodeEventLog, decodeFunctionResult, encodeFunctionData, erc20Abi, formatUnits, isAddress, parseUnits } from "viem";
+import { appendCeloAttribution } from "./celo-attribution.js";
 import { getPrivyApiHeaders } from "./privy-api.js";
 
 const CELO_CHAIN_ID = 42220;
@@ -153,14 +154,20 @@ export default function TextileCorridorPanel({ authenticated, wallet, getAccessT
       let allowance = await readTokenAmount(provider, CELO_USDT, "allowance", [owner, quote.quote.spender]);
       if (allowance < required) {
         if (allowance > 0n) {
-          const resetData = encodeFunctionData({ abi: erc20Abi, functionName: "approve", args: [quote.quote.spender, 0n] });
+          const resetData = appendCeloAttribution(
+            encodeFunctionData({ abi: erc20Abi, functionName: "approve", args: [quote.quote.spender, 0n] }),
+            import.meta.env.VITE_CELO_ATTRIBUTION_TAG,
+          );
           const resetHash = await provider.request({
             method: "eth_sendTransaction",
             params: [{ from: owner, to: CELO_USDT, data: resetData, value: "0x0" }],
           });
           await waitForReceipt(provider, resetHash);
         }
-        const approvalData = encodeFunctionData({ abi: erc20Abi, functionName: "approve", args: [quote.quote.spender, required] });
+        const approvalData = appendCeloAttribution(
+          encodeFunctionData({ abi: erc20Abi, functionName: "approve", args: [quote.quote.spender, required] }),
+          import.meta.env.VITE_CELO_ATTRIBUTION_TAG,
+        );
         const approvalHash = await provider.request({
           method: "eth_sendTransaction",
           params: [{ from: owner, to: CELO_USDT, data: approvalData, value: "0x0" }],
@@ -304,7 +311,7 @@ export default function TextileCorridorPanel({ authenticated, wallet, getAccessT
       </div>
 
       <p className="textile-wallet-note">
-        This uses the connected Privy wallet, not Altana. The agent wallet and Self session keys are never used. The Celo swap is Textile-tagged; the final cNGN transfer carries the configured Celo attribution tag.
+        This uses the connected Privy wallet, not Altana. The agent wallet and Self session keys are never used. The Celo swap is Textile-tagged; USDT approvals and the final cNGN transfer carry the configured Celo attribution tag.
       </p>
 
       <div className="textile-form">

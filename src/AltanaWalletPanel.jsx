@@ -61,9 +61,7 @@ export default function AltanaWalletPanel({ verifiedAgent }) {
   const [wallet, setWallet] = useState(null);
   const [agentPublicKey, setAgentPublicKey] = useState("");
   const [expiryHours, setExpiryHours] = useState("24");
-  const [createAcknowledged, setCreateAcknowledged] = useState(false);
   const [grantAcknowledged, setGrantAcknowledged] = useState(false);
-  const [revokeAcknowledged, setRevokeAcknowledged] = useState(false);
   const [identityAcknowledged, setIdentityAcknowledged] = useState(false);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState(initial.error);
@@ -72,13 +70,13 @@ export default function AltanaWalletPanel({ verifiedAgent }) {
   const getClient = () => {
     if (clientRef.current) return clientRef.current;
     const appCode = import.meta.env.VITE_CELO_ATTRIBUTION_TAG;
-    if (appCode && !/^[a-z0-9_]{1,32}$/.test(appCode)) {
-      throw new Error("VITE_CELO_ATTRIBUTION_TAG must be 1–32 lowercase letters, digits, or underscores for Altana.");
+    if (!/^celo_[a-z0-9]{12}$/.test(appCode || "")) {
+      throw new Error("VITE_CELO_ATTRIBUTION_TAG must contain the exact assigned Celo attribution code. No Altana transaction was sent.");
     }
     const endpoint = import.meta.env.VITE_AGENT_PUBLIC_URL;
     clientRef.current = createClient({
       chains: [CELO],
-      ...(appCode ? { appCode } : {}),
+      appCode,
       agentIdentity: {
         name: "AgentVTU",
         description: "A human-verified agent for MTN airtime on Celo.",
@@ -110,26 +108,6 @@ export default function AltanaWalletPanel({ verifiedAgent }) {
       setBusy("");
     }
   };
-
-  const createWallet = () => run("create", async () => {
-    if (!createAcknowledged) throw new Error("Confirm the mainnet wallet setup notice before continuing.");
-    const created = await getClient().createPasskeyWallet({
-      name: "AgentVTU Celo wallet",
-      rpId: window.location.hostname,
-    });
-    const next = {
-      version: 1,
-      walletAddress: created.address,
-      session: null,
-      sessionStatus: null,
-      grantTransactionHash: null,
-      revokeTransactionHash: null,
-      identityOutcome: null,
-    };
-    setWallet(created);
-    persist(next);
-    setNotice("Altana passkey wallet is ready. Fund its address before granting agent permissions.");
-  });
 
   const reconnectWallet = () => run("connect", async () => {
     const recovered = await getClient().recoverFromPasskey({ rpId: window.location.hostname });
@@ -193,24 +171,6 @@ export default function AltanaWalletPanel({ verifiedAgent }) {
     setAgentPublicKey("");
     setGrantAcknowledged(false);
     setNotice("Session granted on Celo. The public session config below contains no private key.");
-  });
-
-  const revokeSession = () => run("revoke", async () => {
-    if (!wallet) throw new Error("Reconnect the Altana wallet with its owner passkey first.");
-    if (!saved?.session?.publicKey) throw new Error("There is no saved session public key to revoke.");
-    if (!revokeAcknowledged) throw new Error("Confirm session revocation before continuing.");
-    const result = await getClient().revokeSession({
-      wallet: { address: wallet.address },
-      signer: wallet.signer,
-      session: saved.session.publicKey,
-    });
-    if (result.status !== "revoked") {
-      const failedLegs = (result.legs || []).filter((leg) => leg.status === "FAILED");
-      throw new Error("Altana did not confirm the session revoke." + (failedLegs.length ? " " + failedLegs.map((leg) => `Chain ${leg.chainId} ${leg.kind}: ${leg.reason || leg.status}`).join("; ") : ""));
-    }
-    persist({ ...saved, sessionStatus: "revoked", revokeTransactionHash: result.transactionHash || null });
-    setRevokeAcknowledged(false);
-    setNotice("Session revoked on Celo. The old key cannot be reactivated.");
   });
 
   const registerIdentity = () => run("identity", async () => {
@@ -290,13 +250,7 @@ export default function AltanaWalletPanel({ verifiedAgent }) {
             </button>
           ) : (
             <>
-              <label className="altana-consent">
-                <input type="checkbox" checked={createAcknowledged} onChange={(event) => setCreateAcknowledged(event.target.checked)} />
-                <span>I understand wallet setup sends Altana mainnet provisioning transactions on Celo and Ethereum and may require network fees.</span>
-              </label>
-              <button type="button" className="lime-button" disabled={Boolean(busy) || !createAcknowledged} onClick={createWallet}>
-                {busy === "create" ? "Creating with passkey…" : "Create Altana passkey wallet"}
-              </button>
+              <p className="altana-policy-note">Creating a new Altana wallet is paused because Altana's provisioning relay cannot attach AgentVTU's required Celo attribution tag. No provisioning transaction will be sent.</p>
               <button type="button" className="outline-button" disabled={Boolean(busy)} onClick={reconnectWallet}>
                 {busy === "connect" ? "Waiting for passkey…" : "Connect an existing Altana wallet"}
               </button>
@@ -399,13 +353,7 @@ export default function AltanaWalletPanel({ verifiedAgent }) {
 
           {saved?.session && saved.sessionStatus === "granted" && (
             <div className="altana-revoke-form">
-              <label className="altana-consent">
-                <input type="checkbox" checked={revokeAcknowledged} onChange={(event) => setRevokeAcknowledged(event.target.checked)} />
-                <span>I authorize revoking this agent key on Celo. Revocation is permanent for this key.</span>
-              </label>
-              <button type="button" className="outline-button" disabled={Boolean(busy) || !revokeAcknowledged} onClick={revokeSession}>
-                {busy === "revoke" ? "Revoking session…" : "Revoke agent session"}
-              </button>
+              <p className="altana-policy-note">Revocation in AgentVTU is paused because Altana's relay does not provide an attribution field for its key-removal intent. Use Altana's own wallet interface to revoke this session; AgentVTU will not send an untagged revoke transaction.</p>
             </div>
           )}
         </>

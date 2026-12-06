@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "postinstall": "patch-package",
     "build": "vite build",
     "preview": "vite preview",
     "test": "node --test --test-concurrency=1 api/*.test.js",
@@ -25,5 +26,8 @@
     "react-dom": "latest",
     "viem": "^2.57.17",
     "vite": "latest"
+  },
+  "devDependencies": {
+    "patch-package": "^8.0.1"
   }
 }
