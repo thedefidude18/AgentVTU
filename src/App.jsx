@@ -8,6 +8,7 @@ import {
   encodeErc8004RegisterTransaction,
   getErc8004AgentId,
 } from "../api/erc8004.js";
+import { prepareCeloTransaction, waitForCeloTransactionReceipt } from "./celo-transaction.js";
 import AgentChat from "./AgentChat.jsx";
 import AgentVaultPanel from "./AgentVaultPanel.jsx";
 import AltanaWalletPanel from "./AltanaWalletPanel.jsx";
@@ -647,31 +648,35 @@ function App() {
     try {
       await connectedWallet.switchChain(42220);
       const provider = await connectedWallet.getEthereumProvider();
+      const transaction = {
+        from: connectedWallet.address,
+        to: CELO_ERC8004_IDENTITY_REGISTRY,
+        data: registration.data,
+      };
+      const rpcParameters = await prepareCeloTransaction(transaction);
       const hash = await provider.request({
         method: "eth_sendTransaction",
         params: [{
-          from: connectedWallet.address,
-          to: CELO_ERC8004_IDENTITY_REGISTRY,
-          data: registration.data,
+          ...transaction,
+          ...rpcParameters,
           value: "0x0",
         }],
       });
       setErc8004Receipt({ hash, status: "pending", agentId: null });
-      for (let attempt = 0; attempt < 40; attempt += 1) {
-        const receipt = await provider.request({
-          method: "eth_getTransactionReceipt",
-          params: [hash],
-        });
-        if (receipt) {
-          if (receipt.status !== "0x1") throw new Error("The ERC-8004 registration transaction reverted.");
-          const agentId = getErc8004AgentId(receipt);
-          setErc8004Receipt({ hash, status: "confirmed", agentId });
-          notify(agentId ? `ERC-8004 Agent #${agentId} registered.` : "ERC-8004 registration confirmed.", "success");
+      let receipt;
+      try {
+        receipt = await waitForCeloTransactionReceipt(hash);
+      } catch (receiptError) {
+        if (receiptError?.name === "WaitForTransactionReceiptTimeoutError") {
+          notify("Transaction submitted; confirmation is still pending. Check the transaction hash later.", "warning");
           return;
         }
-        await new Promise((resolve) => setTimeout(resolve, 3000));
+        throw receiptError;
       }
-      notify("Transaction submitted; confirmation is still pending. Check the transaction hash later.", "warning");
+      if (receipt.status !== "success") throw new Error("The ERC-8004 registration transaction reverted.");
+      const agentId = getErc8004AgentId(receipt);
+      setErc8004Receipt({ hash, status: "confirmed", agentId });
+      notify(agentId ? `ERC-8004 Agent #${agentId} registered.` : "ERC-8004 registration confirmed.", "success");
     } catch (error) {
       notify(error?.message || "ERC-8004 registration failed.", "error");
     } finally {
@@ -1882,6 +1887,7 @@ function App() {
                   <div><span>NETWORK</span><strong>Celo mainnet</strong></div>
                   <div><span>WALLET STATUS</span><strong>{connectedWallet ? "Connected" : "Not connected"}</strong></div>
                 </div>
+                {authenticated && <div className="profile-account-actions"><button type="button" className="outline-button" onClick={logout}>Log out</button></div>}
               </article>
               <aside className="panel profile-security-card">
                 <span className="wallet-connect-icon"><Icon name="shield" size={20} /></span>

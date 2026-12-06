@@ -50,7 +50,7 @@ The desktop and mobile navigation includes a dedicated Airtime Exchange page. It
 
 ## Textile FX stablecoin corridor
 
-The Wallet page includes a Celo Mainnet USDT→cNGN payout flow. The signed-in user requests a firm quote for their linked Privy wallet, reviews the fee-inclusive USDT debit and cNGN output, approves any required USDT allowance, then signs the Textile swap. After confirming the cNGN balance increase, the user separately approves a transfer of the exact output to a different named recipient wallet. Both the Textile swap and recipient transfer are tagged; the ordinary USDT approval is intentionally not tagged. The page shows CeloScan links and checks the cNGN `Transfer` event before reporting the payout complete.
+The Wallet page includes a Celo Mainnet USDT→cNGN payout flow. The signed-in user requests a firm quote for their linked Privy wallet, reviews the fee-inclusive USDT debit and cNGN output, approves any required USDT allowance, then signs the Textile swap. After confirming the cNGN balance increase, the user separately approves a transfer of the exact output to a different named recipient wallet. The swap carries Textile and builder codes; the USDT approval/reset and recipient transfer carry the assigned Celo code. The page shows CeloScan links and checks the cNGN `Transfer` event before reporting the payout complete.
 
 The Wallet page also reads the connected wallet's native CELO, cNGN, USDC, and USDT balances from Celo Mainnet. The native CELO amount is shown separately from stablecoin holdings; no combined fiat valuation is implied. Balance reads are public, read-only RPC calls and do not request wallet signatures.
 

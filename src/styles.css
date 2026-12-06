@@ -823,6 +823,8 @@ button:focus-visible, input:focus-visible { outline-color: rgba(119, 165, 74, .3
 .profile-meta-grid > div { display: grid; gap: 5px; }
 .profile-meta-grid span { color: #a0aaa2; font-size: 6px; font-weight: 850; letter-spacing: .5px; }
 .profile-meta-grid strong { color: #000000; font-size: 8px; }
+.profile-account-actions { display: flex; justify-content: flex-end; margin-top: 13px; padding-top: 12px; border-top: 1px solid #edf0ec; }
+.profile-account-actions .outline-button { min-height: 36px; }
 .profile-security-card { display: flex; flex-direction: column; align-items: flex-start; background: linear-gradient(155deg,#fff,#f7faf4); }
 .security-status { display: flex; align-items: center; gap: 8px; margin-top: auto; padding-top: 18px; color: #000000; font-size: 8px; }
 .security-status .connection-dot { background: #a8d55c; box-shadow: 0 0 0 3px rgba(168,213,92,.13); }
