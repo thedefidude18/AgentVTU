@@ -31,7 +31,7 @@ export default async function handler(req, res) {
         [user.userId, user.address, day, ["payment_required", "settling", "settlement_unknown", "paid", "fulfillment_pending", "fulfillment_unknown", "delivered", "failed"]],
       ),
       pool.query(
-        `SELECT id, amount_ngn, network, service, phone, status, settlement_tx, vtpass_transaction_id,
+        `SELECT id, amount_ngn, network, service, phone, status, settlement_tx, payment_method, vtpass_transaction_id,
                 agent_request_id, agent_id, requesting_agent_id, beneficiary_agent_id, created_at
          FROM airtime_orders WHERE user_id = $1 AND status <> 'blocked'
          ORDER BY created_at DESC LIMIT 20`,
@@ -52,6 +52,7 @@ export default async function handler(req, res) {
       phone: row.phone,
       status: row.status,
       hash: row.settlement_tx,
+      paymentMethod: row.payment_method || "x402",
       providerReference: row.vtpass_transaction_id,
       agentRequestId: row.agent_request_id,
       payingAgentId: row.agent_id,

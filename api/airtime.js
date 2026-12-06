@@ -1,8 +1,11 @@
 import { decodePaymentSignatureHeader, encodePaymentRequiredHeader, encodePaymentResponseHeader } from "@x402/core/http";
 import { getAgentInfo } from "@selfxyz/agent-sdk/dist/registration-flow.js";
 import { publicKeyToAddress } from "viem/accounts";
+import { getCeloAttributionCode } from "./_celo-attribution.js";
+import { getDirectCeloTransfer, validateTaggedCngnTransfer } from "./_direct-airtime-payment.js";
 import {
   HttpError,
+  getCeloDirectPaymentConfig,
   getCeloPaymentConfig,
   getPool,
   hasCurrentSelfHumanProof,
@@ -12,8 +15,8 @@ import {
   readJson,
   requireLinkedWallet,
   requireWalletUser,
-  requireVerifiedAirtimeAgent,
   parseAirtimeAgentNetwork,
+  requireVerifiedAirtimeAgent,
   sendHttpError,
   tryWriteNotification,
   writeNotification,
@@ -64,7 +67,9 @@ function publicOrder(order) {
     amount: Number(order.amount_ngn),
     asset: order.asset,
     paymentRequired: order.payment_required,
+    paymentMethod: order.payment_method || "x402",
     settlementHash: order.settlement_tx || null,
+    paymentPendingHash: order.submitted_tx_hash || null,
     providerReference: order.vtpass_transaction_id || null,
     providerStatus: order.provider_status || null,
     blocked: order.status === "blocked",
@@ -334,7 +339,7 @@ async function refreshProviderStatus(pool, order) {
   }
 }
 
-async function createOrLoadOrder(pool, userId, body, walletAddress, agent) {
+async function createOrLoadOrder(pool, userId, body, walletAddress, agent, paymentMethod) {
   const phone = String(body.phone || "").replace(/\D/g, "");
   const amount = Number(body.amount);
   const network = String(body.network || "").toUpperCase();
@@ -370,7 +375,7 @@ async function createOrLoadOrder(pool, userId, body, walletAddress, agent) {
       const order = existing.rows[0];
       if (order.phone !== phone || Number(order.amount_ngn) !== amount || order.network !== network ||
           order.service !== service || order.asset !== asset || order.wallet_address.toLowerCase() !== walletAddress ||
-          order.agent_id !== agent.agentId) {
+          order.agent_id !== agent.agentId || (order.payment_method || "x402") !== paymentMethod) {
         throw new HttpError(409, "IDEMPOTENCY_CONFLICT", "This idempotency key is already bound to different order details.");
       }
       if ((order.agent_request_id || null) !== agentRequestId) {
@@ -409,9 +414,9 @@ async function createOrLoadOrder(pool, userId, body, walletAddress, agent) {
     if (attempted > 5000) {
       const blocked = await client.query(
         `INSERT INTO airtime_orders
-         (user_id, idempotency_key, agent_id, wallet_address, network, service, phone, amount_ngn, asset, status, cap_day, expires_at, payment_required, agent_request_id, requesting_agent_id, beneficiary_agent_id)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'blocked',$10,now() + interval '5 minutes','{}'::jsonb,$11,$12,$13) RETURNING *`,
-        [userId, idempotencyKey, agent.agentId, walletAddress, network, service, phone, amount, asset, capDay, agentRequestId, agentRequest?.requesting_agent_id || null, agentRequest?.beneficiary_agent_id || null],
+         (user_id, idempotency_key, agent_id, wallet_address, network, service, phone, amount_ngn, asset, status, cap_day, expires_at, payment_required, agent_request_id, requesting_agent_id, beneficiary_agent_id, payment_method)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'blocked',$10,now() + interval '5 minutes','{}'::jsonb,$11,$12,$13,$14) RETURNING *`,
+        [userId, idempotencyKey, agent.agentId, walletAddress, network, service, phone, amount, asset, capDay, agentRequestId, agentRequest?.requesting_agent_id || null, agentRequest?.beneficiary_agent_id || null, paymentMethod],
       );
       if (agentRequestId) {
         await client.query("UPDATE agent_recharge_requests SET status = 'blocked', order_id = $2, updated_at = now() WHERE id = $1", [agentRequestId, blocked.rows[0].id]);
@@ -421,17 +426,23 @@ async function createOrLoadOrder(pool, userId, body, walletAddress, agent) {
       return blocked.rows[0];
     }
     const provisional = { amount_ngn: amount, phone };
-    const challenge = paymentRequired(provisional, getCeloPaymentConfig());
+    const challenge = paymentRequired(provisional, paymentMethod === "direct_tagged"
+      ? getCeloDirectPaymentConfig()
+      : getCeloPaymentConfig());
+    if (paymentMethod === "direct_tagged") {
+      challenge.paymentMethod = "direct_tagged";
+      challenge.attributionTag = getCeloAttributionCode();
+    }
     const inserted = await client.query(
       `INSERT INTO airtime_orders
-       (user_id, idempotency_key, agent_id, wallet_address, network, service, phone, amount_ngn, asset, status, cap_day, expires_at, payment_required, agent_request_id, requesting_agent_id, beneficiary_agent_id)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'payment_required',$10,now() + interval '5 minutes',$11::jsonb,$12,$13,$14) RETURNING *`,
-      [userId, idempotencyKey, agent.agentId, walletAddress, network, service, phone, amount, asset, capDay, JSON.stringify(challenge), agentRequestId, agentRequest?.requesting_agent_id || null, agentRequest?.beneficiary_agent_id || null],
+       (user_id, idempotency_key, agent_id, wallet_address, network, service, phone, amount_ngn, asset, status, cap_day, expires_at, payment_required, agent_request_id, requesting_agent_id, beneficiary_agent_id, payment_method)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'payment_required',$10,now() + interval '5 minutes',$11::jsonb,$12,$13,$14,$15) RETURNING *`,
+      [userId, idempotencyKey, agent.agentId, walletAddress, network, service, phone, amount, asset, capDay, JSON.stringify(challenge), agentRequestId, agentRequest?.requesting_agent_id || null, agentRequest?.beneficiary_agent_id || null, paymentMethod],
     );
     if (agentRequestId) {
       await client.query("UPDATE agent_recharge_requests SET status = 'payment_required', order_id = $2, updated_at = now() WHERE id = $1", [agentRequestId, inserted.rows[0].id]);
     }
-    await writeEvent(client, inserted.rows[0].id, "payment_required", { amountNgn: amount, network, asset });
+    await writeEvent(client, inserted.rows[0].id, "payment_required", { amountNgn: amount, network, asset, paymentMethod });
     await writeNotification(client, {
       userId,
       eventKey: `order:${inserted.rows[0].id}:created`,
@@ -448,6 +459,175 @@ async function createOrLoadOrder(pool, userId, body, walletAddress, agent) {
   } finally {
     client.release();
   }
+}
+
+async function confirmDirectAirtimePayment(pool, order) {
+  const hash = order.submitted_tx_hash;
+  if (!hash) return order;
+  const { transaction, receipt, block } = await getDirectCeloTransfer(hash);
+  if (!transaction || !receipt) return order;
+
+  if (receipt.status === "reverted") {
+    const failed = await pool.query(
+      `UPDATE airtime_orders
+       SET status = 'expired', submitted_tx_hash = NULL, failure_code = 'PAYMENT_TX_REVERTED', updated_at = now()
+       WHERE id = $1 AND status = 'settling' AND submitted_tx_hash = $2
+       RETURNING *`,
+      [order.id, hash],
+    );
+    if (failed.rows[0]) {
+      await updateAgentRequestStatus(pool, failed.rows[0], "expired");
+      await pool.query(
+        "INSERT INTO airtime_order_events (order_id,event_type,detail) VALUES ($1,'payment_transaction_reverted',$2::jsonb)",
+        [order.id, JSON.stringify({ transaction: hash })],
+      );
+    }
+    throw new HttpError(402, "PAYMENT_TX_REVERTED", "Celo reverted the token transfer. No airtime was requested; start a new order to try again.");
+  }
+
+  const blockTimestamp = Number(block.timestamp) * 1000;
+  const orderCreatedAt = new Date(order.created_at).getTime();
+  const quoteExpiresAt = new Date(order.expires_at).getTime();
+  if (!Number.isFinite(blockTimestamp)
+      || blockTimestamp < orderCreatedAt - 30_000
+      || blockTimestamp > quoteExpiresAt + 30_000) {
+    const expired = await pool.query(
+      `UPDATE airtime_orders
+       SET status = 'settlement_unknown', failure_code = 'PAYMENT_TX_OUTSIDE_QUOTE', updated_at = now()
+       WHERE id = $1 AND status = 'settling' AND submitted_tx_hash = $2
+       RETURNING *`,
+      [order.id, hash],
+    );
+    if (expired.rows[0]) {
+      await updateAgentRequestStatus(pool, expired.rows[0], "settlement_unknown");
+      await pool.query(
+        "INSERT INTO airtime_order_events (order_id,event_type,detail) VALUES ($1,'payment_outside_quote_window',$2::jsonb)",
+        [order.id, JSON.stringify({ transaction: hash, blockTimestamp })],
+      );
+    }
+    throw new HttpError(409, "PAYMENT_TX_OUTSIDE_QUOTE", "The transfer was mined outside this quote's validity window. No airtime was requested; contact support before retrying.");
+  }
+
+  const requirement = order.payment_required?.accepts?.[0];
+  const valid = validateTaggedCngnTransfer(transaction, receipt, {
+    walletAddress: order.wallet_address,
+    payTo: requirement?.payTo,
+    tokenAddress: requirement?.asset,
+    amount: requirement?.amount,
+    attributionCode: order.payment_required?.attributionTag,
+  });
+  if (!valid) {
+    const invalid = await pool.query(
+      `UPDATE airtime_orders
+       SET status = 'settlement_unknown', failure_code = 'PAYMENT_TRANSFER_MISMATCH', updated_at = now()
+       WHERE id = $1 AND status = 'settling' AND submitted_tx_hash = $2
+       RETURNING *`,
+      [order.id, hash],
+    );
+    if (invalid.rows[0]) {
+      await updateAgentRequestStatus(pool, invalid.rows[0], "settlement_unknown");
+      await pool.query(
+        "INSERT INTO airtime_order_events (order_id,event_type,detail) VALUES ($1,'payment_transfer_mismatch',$2::jsonb)",
+        [order.id, JSON.stringify({ transaction: hash })],
+      );
+    }
+    throw new HttpError(409, "PAYMENT_TRANSFER_MISMATCH", "The confirmed transfer did not match the tagged cNGN payment. No airtime was requested; contact support before retrying.");
+  }
+
+  let saved;
+  try {
+    saved = await pool.query(
+      `UPDATE airtime_orders
+       SET status = 'paid', settlement_tx = $2, submitted_tx_hash = NULL,
+           failure_code = NULL, updated_at = now()
+       WHERE id = $1 AND status = 'settling' AND submitted_tx_hash = $2
+       RETURNING *`,
+      [order.id, hash],
+    );
+  } catch (error) {
+    if (error?.code === "23505") {
+      throw new HttpError(409, "PAYMENT_TX_REUSED", "This Celo transaction has already been used for another order.");
+    }
+    throw error;
+  }
+  if (!saved.rowCount) return (await pool.query("SELECT * FROM airtime_orders WHERE id = $1", [order.id])).rows[0];
+  await updateAgentRequestStatus(pool, saved.rows[0], "paid");
+  await pool.query(
+    "INSERT INTO airtime_order_events (order_id,event_type,detail) VALUES ($1,'payment_settled',$2::jsonb)",
+    [order.id, JSON.stringify({
+      transaction: hash,
+      network: "eip155:42220",
+      paymentMethod: "direct_tagged",
+      attributionTag: order.payment_required.attributionTag,
+    })],
+  );
+  await notifyOrder(
+    pool,
+    saved.rows[0],
+    "payment-confirmed",
+    "Payment confirmed",
+    `Payment for your ₦${Number(saved.rows[0].amount_ngn).toLocaleString("en-NG")} MTN airtime order was confirmed. Delivery is in progress.`,
+  );
+  return startFulfillment(pool, saved.rows[0]);
+}
+
+async function processDirectAirtimePayment(pool, order, submittedHash) {
+  const hash = String(submittedHash || "").trim().toLowerCase();
+  if (!/^0x[0-9a-f]{64}$/i.test(hash)) {
+    throw new HttpError(400, "PAYMENT_TX_REQUIRED", "Submit the Celo transaction hash for the tagged cNGN transfer.");
+  }
+
+  const client = await pool.connect();
+  let current;
+  try {
+    await client.query("BEGIN");
+    const locked = await client.query("SELECT * FROM airtime_orders WHERE id = $1 FOR UPDATE", [order.id]);
+    current = locked.rows[0];
+    if (!current) throw new HttpError(404, "ORDER_NOT_FOUND", "Order not found.");
+    if (current.status === "payment_required") {
+      const reused = await client.query(
+        `SELECT id FROM airtime_orders
+         WHERE id <> $1 AND (lower(submitted_tx_hash) = $2 OR lower(settlement_tx) = $2)
+         LIMIT 1`,
+        [current.id, hash],
+      );
+      if (reused.rowCount) {
+        throw new HttpError(409, "PAYMENT_TX_REUSED", "This Celo transaction has already been submitted for another order.");
+      }
+      await client.query(
+        `UPDATE airtime_orders
+         SET status = 'settling', submitted_tx_hash = $2, failure_code = NULL, updated_at = now()
+         WHERE id = $1`,
+        [current.id, hash],
+      );
+      current = { ...current, status: "settling", submitted_tx_hash: hash };
+      if (current.agent_request_id) {
+        await client.query(
+          "UPDATE agent_recharge_requests SET status = 'settling', updated_at = now() WHERE id = $1",
+          [current.agent_request_id],
+        );
+      }
+      await client.query(
+        "INSERT INTO airtime_order_events (order_id,event_type,detail) VALUES ($1,'tagged_payment_submitted',$2::jsonb)",
+        [current.id, JSON.stringify({ transaction: hash })],
+      );
+    } else if (current.status === "settling" && current.submitted_tx_hash !== hash) {
+      throw new HttpError(409, "PAYMENT_TX_CONFLICT", "A different Celo transaction is already being checked for this order.");
+    } else if (current.status !== "settling") {
+      await client.query("COMMIT");
+      return current;
+    }
+    await client.query("COMMIT");
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => {});
+    if (error?.code === "23505") {
+      throw new HttpError(409, "PAYMENT_TX_REUSED", "This Celo transaction has already been submitted for another order.");
+    }
+    throw error;
+  } finally {
+    client.release();
+  }
+  return confirmDirectAirtimePayment(pool, current);
 }
 
 async function processPayment(pool, order, walletAddress, req) {
@@ -556,6 +736,9 @@ export default async function handler(req, res) {
       const result = await pool.query("SELECT * FROM airtime_orders WHERE user_id = $1 AND idempotency_key = $2", [user.userId, key]);
       if (!result.rowCount) throw new HttpError(404, "ORDER_NOT_FOUND", "Order not found.");
       let order = result.rows[0];
+      if (order.payment_method === "direct_tagged" && order.status === "settling") {
+        order = await confirmDirectAirtimePayment(pool, order);
+      }
       if (["fulfillment_pending", "fulfillment_unknown"].includes(order.status)) order = await refreshProviderStatus(pool, order);
       return json(res, 200, { order: publicOrder(order) });
     }
@@ -568,6 +751,7 @@ export default async function handler(req, res) {
     let userId;
     let walletAddress;
     let agent;
+    let paymentMethod = "x402";
     if (req.headers["x-self-agent-signature"]) {
       const signed = await readSignedJson(req);
       body = signed.body;
@@ -603,6 +787,7 @@ export default async function handler(req, res) {
       body = await readJson(req);
       userId = user.userId;
       walletAddress = requireLinkedWallet(user, body.walletAddress);
+      paymentMethod = "direct_tagged";
       const payerAgentNetwork = parseAirtimeAgentNetwork(body.payerAgentNetwork);
       if (body.agentRequestId && payerAgentNetwork !== "mainnet") {
         throw new HttpError(403, "MAINNET_SELF_REQUIRED", "Paying an agent-to-agent request requires a current Mainnet Self human proof.");
@@ -616,12 +801,25 @@ export default async function handler(req, res) {
       );
     }
 
-    const order = await createOrLoadOrder(pool, userId, body, walletAddress, agent);
+    const order = await createOrLoadOrder(pool, userId, body, walletAddress, agent, paymentMethod);
     if (order.status === "blocked") return json(res, 200, { order: publicOrder(order) });
 
     const paymentHeader = findPaymentSignature(req);
     if (order.status === "payment_required" && new Date(order.expires_at).getTime() < Date.now()) {
-      throw new HttpError(410, "QUOTE_EXPIRED", "This payment quote expired. Start a new order to get a fresh quote.");
+      if (order.payment_method !== "direct_tagged" || !body.transactionHash) {
+        throw new HttpError(410, "QUOTE_EXPIRED", "This payment quote expired. Start a new order to get a fresh quote.");
+      }
+    }
+    if (order.payment_method === "direct_tagged" && order.status === "payment_required" && !body.transactionHash) {
+      return json(res, 402, order.payment_required, { "X-AgentVTU-Order": order.id });
+    }
+    if (order.payment_method === "direct_tagged"
+        && body.transactionHash
+        && ["payment_required", "settling"].includes(order.status)) {
+      const processed = await processDirectAirtimePayment(pool, order, body.transactionHash);
+      return json(res, ["delivered", "failed"].includes(processed.status) ? 200 : 202, {
+        order: publicOrder(processed),
+      });
     }
     if (!paymentHeader && order.status === "payment_required") {
       return json(res, 402, order.payment_required, {

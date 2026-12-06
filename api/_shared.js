@@ -228,18 +228,22 @@ export async function tryWriteNotification(queryable, notification) {
   }
 }
 
-export function getCeloPaymentConfig() {
+function buildCeloPaymentConfig(requireFacilitator) {
   const network = process.env.X402_NETWORK || "eip155:42220";
   const facilitator = (process.env.X402_FACILITATOR_URL || "https://api.x402.celo.org").replace(/\/+$/, "");
   const missing = [];
   if (network !== "eip155:42220") missing.push("X402_NETWORK must be eip155:42220");
-  if (!process.env.X402_API_KEY) missing.push("X402_API_KEY");
+  if (requireFacilitator && !process.env.X402_API_KEY) missing.push("X402_API_KEY");
   if (!/^0x[0-9a-f]{40}$/i.test(process.env.X402_PAY_TO || "")) missing.push("X402_PAY_TO");
   if (!/^0x[0-9a-f]{40}$/i.test(process.env.X402_CNGN_ASSET || "")) missing.push("X402_CNGN_ASSET");
   const decimals = Number(process.env.X402_CNGN_DECIMALS);
   if (!Number.isInteger(decimals) || decimals < 0 || decimals > 18) missing.push("X402_CNGN_DECIMALS");
   if (missing.length) {
-    throw new HttpError(503, "X402_NOT_CONFIGURED", "Celo payment is not ready. Configure " + missing.join(", ") + ".");
+    throw new HttpError(
+      503,
+      requireFacilitator ? "X402_NOT_CONFIGURED" : "CELO_DIRECT_PAYMENT_NOT_CONFIGURED",
+      "Celo payment is not ready. Configure " + missing.join(", ") + ".",
+    );
   }
   return {
     network,
@@ -252,6 +256,14 @@ export function getCeloPaymentConfig() {
     version: process.env.X402_CNGN_VERSION || "1",
     assetTransferMethod: "permit2",
   };
+}
+
+export function getCeloPaymentConfig() {
+  return buildCeloPaymentConfig(true);
+}
+
+export function getCeloDirectPaymentConfig() {
+  return { ...buildCeloPaymentConfig(false), assetTransferMethod: undefined };
 }
 
 export function paymentRequired(order, config) {
@@ -274,7 +286,7 @@ export function paymentRequired(order, config) {
       extra: {
         name: config.name,
         version: config.version,
-        assetTransferMethod: config.assetTransferMethod,
+        ...(config.assetTransferMethod ? { assetTransferMethod: config.assetTransferMethod } : {}),
       },
     }],
   };

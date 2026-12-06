@@ -1,7 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { x402Client } from "@x402/core/client";
-import { x402HTTPClient } from "@x402/core/http";
-import { ExactEvmScheme } from "@x402/evm/exact/client";
+import { encodeFunctionData, parseAbi } from "viem";
 import {
   CELO_ERC8004_IDENTITY_REGISTRY,
   encodeErc8004RegisterTransaction,
@@ -12,6 +10,7 @@ import AgentChat from "./AgentChat.jsx";
 import AgentVaultPanel from "./AgentVaultPanel.jsx";
 import AltanaWalletPanel from "./AltanaWalletPanel.jsx";
 import SelfIdBadge from "./SelfIdBadge.jsx";
+import { appendCeloAttribution } from "./celo-attribution.js";
 import TextileCorridorPanel from "./TextileCorridorPanel.jsx";
 import AirtimeExchangePanel from "./AirtimeExchangePanel.jsx";
 import { fetchCeloWalletBalances } from "./wallet-balances.js";
@@ -19,6 +18,7 @@ import { getWalletApiHeaders } from "./wallet-api.js";
 import { useWalletAuth } from "./wallet-auth.jsx";
 
 const CAP = 5000;
+const CNGN_TRANSFER_ABI = parseAbi(["function transfer(address to, uint256 amount) returns (bool)"]);
 const TOKENS = ["cNGN", "USDC", "USDT"];
 const NETWORKS = [
   { name: "MTN", color: "#ffc900", letter: "M", image: "/assets/brands/mtn.jpg" },
@@ -777,8 +777,8 @@ function App() {
           ? "Complete a Self registration with a current human proof on Celo Sepolia, or use a current Mainnet proof."
           : "Self verification is temporarily unavailable. Try again before submitting a purchase.";
   const airtimeProofNotice = airtimePayerAgent?.network === "testnet"
-    ? "Sepolia mock Self ID accepted for this test. Checkout still charges cNGN on Celo Mainnet and may deliver real airtime."
-    : "Your Self human proof is checked again before payment.";
+    ? "Sepolia mock Self ID accepted for this test. Checkout sends a real cNGN transfer on Celo Mainnet, uses CELO for gas, and may deliver real airtime."
+    : "Your Self human proof is checked again. Checkout sends a tagged cNGN transfer; your wallet pays Celo gas.";
   const openSelfVerification = () => {
     setAirtimeConfirmOpen(false);
     if (!authenticated) {
@@ -1021,38 +1021,56 @@ function App() {
         return;
       }
       if (initial.status === 402) {
+        const requirement = result.accepts?.[0];
+        if (result.paymentMethod !== "direct_tagged"
+            || requirement?.network !== "eip155:42220"
+            || requirement?.scheme !== "exact"
+            || !/^0x[0-9a-f]{40}$/i.test(String(requirement?.asset || ""))
+            || !/^0x[0-9a-f]{40}$/i.test(String(requirement?.payTo || ""))
+            || !/^\d+$/.test(String(requirement?.amount || ""))
+            || !/^celo_[a-z0-9]{12}$/.test(String(result.attributionTag || ""))) {
+          throw new Error("The server did not return a valid tagged Celo cNGN payment request. No transaction was sent.");
+        }
         const logs = [
           { title: "Self Agent ID verification", detail: `Verified ${airtimePayerAgent.network === "testnet" ? "Celo Sepolia testnet" : "Celo Mainnet"} Self Agent #${result.accepts?.[0]?.extra?.agentId || airtimePayerAgent.agentId} for the connected wallet.`, status: "VERIFIED", tone: "success" },
           { title: "Daily spend-cap check", detail: "Order reserved within the server-enforced ₦5,000 daily limit.", status: "CLEAR", tone: "success" },
-          { title: "HTTP 402 payment required", detail: `${result.accepts?.[0]?.amount || parsedAmount} atomic cNGN on Celo. The server issued this quote.`, status: "402", tone: "warning" },
+          { title: "Tagged cNGN payment", detail: `Send exactly ${requirement.amount} atomic cNGN to the quoted payment address. Your wallet pays Celo gas.`, status: "READY", tone: "warning" },
         ];
         setReceipt({ ...receiptBase, id: initial.headers.get("X-AgentVTU-Order") || idempotencyKey, logs });
         await connectedWallet.switchChain(42220);
         const provider = await connectedWallet.getEthereumProvider();
-        const client = new x402Client();
-        client.register("eip155:42220", new ExactEvmScheme({
-          address: walletAddress,
-          signTypedData: async (typedData) => {
-            const serialized = JSON.stringify(typedData, (_key, value) => typeof value === "bigint" ? value.toString() : value);
-            return provider.request({ method: "eth_signTypedData_v4", params: [connectedWallet.address, serialized] });
-          },
-        }));
-        const httpClient = new x402HTTPClient(client);
-        const paymentRequired = httpClient.getPaymentRequiredResponse((name) => initial.headers.get(name), result);
-        const paymentPayload = await httpClient.createPaymentPayload(paymentRequired);
-        const paymentHeader = httpClient.encodePaymentSignatureHeader(paymentPayload);
-        logs.push({ title: "Payment signing", detail: "The connected wallet signed the x402 authorization.", status: "SIGNED", tone: "success" });
+        const transferData = encodeFunctionData({
+          abi: CNGN_TRANSFER_ABI,
+          functionName: "transfer",
+          args: [requirement.payTo, BigInt(requirement.amount)],
+        });
+        const taggedData = appendCeloAttribution(transferData, result.attributionTag);
+        const transactionHash = await provider.request({
+          method: "eth_sendTransaction",
+          params: [{
+            from: connectedWallet.address,
+            to: requirement.asset,
+            data: taggedData,
+            value: "0x0",
+          }],
+        });
+        if (!/^0x[0-9a-f]{64}$/i.test(String(transactionHash || ""))) {
+          throw new Error("The wallet did not return a valid Celo transaction hash.");
+        }
+        logs.push({ title: "Tagged cNGN transfer", detail: `Wallet submitted ${transactionHash} with Celo attribution ${result.attributionTag}.`, status: "SUBMITTED", tone: "success" });
         setReceipt((current) => current ? { ...current, logs: [...logs] } : current);
         const paid = await fetch("/api/airtime", {
           method: "POST",
-          headers: { ...authHeaders, "Content-Type": "application/json", ...paymentHeader },
-          body: JSON.stringify(requestBody),
+          headers: { ...authHeaders, "Content-Type": "application/json" },
+          body: JSON.stringify({ ...requestBody, transactionHash }),
         });
         result = await paid.json().catch(() => ({}));
-        logs.push({ title: "Retry with payment header", detail: "The order was retried using the signed x402 payment header.", status: `HTTP ${paid.status}`, tone: paid.ok ? "success" : "warning" });
-        if (!result.order && [202, 502].includes(paid.status)) {
+        logs.push({ title: "On-chain payment check", detail: "The server is checking the transfer, recipient, exact amount, and Celo attribution tag.", status: `HTTP ${paid.status}`, tone: paid.ok ? "success" : "warning" });
+        for (let attempt = 0; attempt < 12 && result.order?.status === "settling"; attempt += 1) {
+          await new Promise((resolve) => window.setTimeout(resolve, 1500));
           const statusResponse = await fetch(`/api/airtime?key=${encodeURIComponent(idempotencyKey)}`, { headers: authHeaders });
-          if (statusResponse.ok) result = await statusResponse.json().catch(() => result);
+          if (!statusResponse.ok) break;
+          result = await statusResponse.json().catch(() => result);
         }
       }
       if (!initial.ok && initial.status !== 402) {
@@ -1072,12 +1090,23 @@ function App() {
         tone: "success",
       });
       if (initial.status === 402) {
-        logs.push({ title: "HTTP 402 payment required", detail: "Celo returned an exact cNGN payment requirement for this order.", status: "402", tone: "warning" });
-        logs.push({ title: "Payment signing", detail: "The connected wallet signed the x402 authorization.", status: "SIGNED", tone: "success" });
-        logs.push({ title: "Retry with payment header", detail: "The paid request was retried with the x402 signature header.", status: "RETRIED", tone: "success" });
+        if (actual.paymentMethod === "direct_tagged") {
+          logs.push({
+            title: "Tagged cNGN payment",
+            detail: actual.settlementHash
+              ? `The server confirmed the exact Celo transfer and attribution tag ${actual.paymentRequired?.attributionTag}.`
+              : `The wallet submitted ${actual.paymentPendingHash || "a Celo transaction"}; waiting for on-chain confirmation.`,
+            status: actual.settlementHash ? "TAG VERIFIED" : "PENDING",
+            tone: actual.settlementHash ? "success" : "warning",
+          });
+        } else {
+          logs.push({ title: "HTTP 402 payment required", detail: "Celo returned an exact cNGN payment requirement for this order.", status: "402", tone: "warning" });
+          logs.push({ title: "Payment signing", detail: "The connected wallet signed the x402 authorization.", status: "SIGNED", tone: "success" });
+          logs.push({ title: "Retry with payment header", detail: "The paid request was retried with the x402 signature header.", status: "RETRIED", tone: "success" });
+        }
       }
       if (actual.settlementHash) logs.push({
-        title: "Settlement on Celo",
+        title: actual.paymentMethod === "direct_tagged" ? "Tagged settlement on Celo" : "Settlement on Celo",
         detail: `Confirmed settlement transaction ${actual.settlementHash}`,
         status: "SETTLED",
         tone: "success",
@@ -1090,7 +1119,11 @@ function App() {
       });
       else if (["fulfillment_pending", "fulfillment_unknown", "paid", "settling", "settlement_unknown"].includes(actual.status)) logs.push({
         title: actual.settlementHash ? "VTpass fulfillment" : "Payment settlement",
-        detail: actual.settlementHash ? "VTpass has not confirmed delivery yet. Check this receipt again before retrying." : "Settlement is not confirmed. The system will not submit airtime until it is.",
+        detail: actual.settlementHash
+          ? "VTpass has not confirmed delivery yet. Check this receipt again before retrying."
+          : actual.paymentPendingHash
+            ? `Celo transaction ${actual.paymentPendingHash} is not confirmed yet. The system will not submit airtime until the tagged transfer is verified.`
+            : "Settlement is not confirmed. The system will not submit airtime until it is.",
         status: actual.status.toUpperCase(),
         tone: "warning",
       });
@@ -1101,7 +1134,8 @@ function App() {
         id: actual.id,
         status: receiptStatus,
         logs,
-        hash: actual.settlementHash || "",
+        hash: actual.settlementHash || actual.paymentPendingHash || "",
+        hashConfirmed: Boolean(actual.settlementHash),
         providerReference: actual.providerReference || "",
         providerStatus: actual.providerStatus || "",
         requestingAgentId: actual.requestingAgentId || actual.agentId,
@@ -1648,7 +1682,7 @@ function App() {
               <button className="primary-button purchase-button" onClick={buyCurrentOrder} disabled={busy}>
                 {busy ? <><span className="button-spinner" /> Agent processing order</> : airtimePayerAgent ? <>Review &amp; run purchase <Icon name="arrow" size={17} /></> : <>Verify Self ID to buy <Icon name="arrow" size={17} /></>}
               </button>
-              <div className="demo-note"><Icon name="shield" size={14} /><span>{airtimePayerAgent?.network === "testnet" ? airtimeProofNotice : "Every order requires your wallet signature. Airtime success appears only after VTpass confirms delivery."}</span></div>
+              <div className="demo-note"><Icon name="shield" size={14} /><span>{airtimePayerAgent?.network === "testnet" ? airtimeProofNotice : "Approve the tagged cNGN transfer in your wallet; your wallet pays Celo gas. Airtime success appears only after VTpass confirms delivery."}</span></div>
             </article>
 
             <div className="right-stack">
@@ -1817,7 +1851,7 @@ function App() {
                     {receipt.status === "processing" && <div className="receipt-line processing-line"><span className="button-spinner" /><div className="receipt-line-main"><strong>Agent is processing</strong><span>Waiting for the next protocol step…</span></div></div>}
                   </div>
                   {receipt.status === "blocked" && <div className="blocked-note"><strong>BLOCKED</strong><span>The cap guard stopped this order before payment. Wallet balances were not changed.</span></div>}
-                  {receipt.hash && <div className="hash-box"><div><span>CELO SETTLEMENT TRANSACTION</span><code>{receipt.hash}</code></div><span className="hash-demo">CONFIRMED</span></div>}
+                  {receipt.hash && <div className="hash-box"><div><span>{receipt.hashConfirmed ? "CELO SETTLEMENT TRANSACTION" : "CELO PAYMENT TRANSACTION"}</span><code>{receipt.hash}</code></div><span className="hash-demo">{receipt.hashConfirmed ? "CONFIRMED" : "PENDING"}</span></div>}
                   {receipt.providerReference && <div className="receipt-foot"><span>VTpass ref {receipt.providerReference}</span></div>}
                   <div className="receipt-foot"><span>{receipt.id}</span><span>{receipt.time.toLocaleTimeString("en-NG", { hour: "2-digit", minute: "2-digit" })}</span><span>{receipt.status === "settled" ? "Delivery confirmed" : "Provider status: " + (receipt.providerStatus || receipt.status)}</span></div>
                 </div>
@@ -1929,7 +1963,7 @@ function App() {
                 <span className="wallet-connect-icon"><Icon name="shield" size={20} /></span>
                 <div className="section-kicker">ACCOUNT SECURITY</div>
                 <h3>{connectedWallet ? "Wallet security" : "Connect wallet"}</h3>
-                <p>{accountIssue || (connectedWallet ? "Wallet signature verified for this session. Payment signatures remain in your wallet." : "Connect a wallet to verify your Self Agent ID and sign x402 payments.")}</p>
+                <p>{accountIssue || (connectedWallet ? "Wallet signature verified for this session. Payment approvals remain in your wallet." : "Connect a wallet to verify your Self Agent ID and sign Celo payments.")}</p>
                 <div className="security-status"><SelfIdBadge verified={Boolean(payerAgent)} size="small" /> {accountLoading ? "Checking current Self proof" : payerAgent ? `Self Agent #${payerAgent.agentId} verified` : selfAvailable ? "Verified Self Agent ID required" : "Self Agent ID service unavailable"}</div>
                 {agentRegistrations[0] && (
                   <div className="agent-registration-status">
@@ -2043,7 +2077,7 @@ function App() {
               <article className="panel integration-settings">
                 <div className="section-card-heading"><div><span className="section-kicker">INTEGRATIONS</span><h3>Provider connections</h3></div><span className="page-status"><span /> SERVER CHECK</span></div>
                 <div className="integration-row"><span className="integration-logo vtpass-logo">V</span><span><strong>VTpass sandbox</strong><small>MTN airtime · success only after provider delivery confirmation</small></span><em>CONNECTED</em></div>
-                <div className="integration-row"><span className="integration-logo x402-logo">402</span><span><strong>x402 · Celo mainnet</strong><small>{accountIssue || "Requires facilitator key, cNGN token address, pay-to address, and database."}</small></span><em>{accountIssue ? "CONFIG NEEDED" : "CHECKING"}</em></div>
+                <div className="integration-row"><span className="integration-logo x402-logo">402</span><span><strong>x402 facilitator · Altana Mainnet</strong><small>{accountIssue || "Used for Altana-funded airtime. Regular wallet checkout uses a tagged direct cNGN transfer."}</small></span><em>{accountIssue ? "CONFIG NEEDED" : "CHECKING"}</em></div>
               </article>
             </div>
           </section>
@@ -2142,7 +2176,7 @@ function App() {
               {!airtimePayerAgent && <button type="button" onClick={openSelfVerification}>Verify</button>}
             </div>
             {formError && <div className="form-error"><Icon name="shield" size={15} /> {formError}</div>}
-            <p className="mobile-airtime-review-note">Your wallet will ask you to approve the payment. Airtime is marked complete only after delivery is confirmed.</p>
+            <p className="mobile-airtime-review-note">Approve the tagged cNGN transfer in your wallet; you pay Celo gas. Airtime is marked complete only after delivery is confirmed.</p>
             <button className="mobile-airtime-pay mobile-airtime-confirm-pay" disabled={busy || !airtimePayerAgent} onClick={() => {
               if (!airtimePayerAgent) { openSelfVerification(); return; }
               if (connectedWallet) setAirtimeConfirmOpen(false);
