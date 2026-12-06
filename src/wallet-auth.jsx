@@ -69,6 +69,7 @@ export function WalletAuthProvider({ children }) {
     }
     initializeProvider()
       .then(async (provider) => {
+        if (!provider.session) return;
         const accounts = await provider.request({ method: "eth_accounts" });
         const address = Array.isArray(accounts) && accounts[0] ? accounts[0].toLowerCase() : "";
         if (!cancelled) setWalletAddress(address);
@@ -91,11 +92,10 @@ export function WalletAuthProvider({ children }) {
     setError("");
     try {
       const provider = await initializeProvider();
-      let accounts = await provider.request({ method: "eth_accounts" });
-      if (!Array.isArray(accounts) || !accounts[0]) {
+      if (!provider.session) {
         await provider.connect({ chains: [CELO_CHAIN_ID] });
-        accounts = await provider.request({ method: "eth_accounts" });
       }
+      const accounts = await provider.request({ method: "eth_accounts" });
       const address = Array.isArray(accounts) && accounts[0] ? accounts[0].toLowerCase() : "";
       if (!address) throw new Error("WalletConnect did not return a connected account.");
       setWalletAddress(address);
